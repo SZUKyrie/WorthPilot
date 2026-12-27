@@ -1,0 +1,49 @@
+[project]
+name = "worthpilot"
+version = "0.1.0"
+description = "Evidence-backed shopping decisions: M0/M1 local workbench"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi==0.168.4",
+  "uvicorn==0.38.0",
+  "pydantic==2.12.4",
+  "pydantic-settings==2.14.2",
+  "sqlalchemy==2.0.44",
+  "alembic==1.17.2",
+  "httpx==0.28.1",
+  "langchain==1.3.9",
+  "langchain-openai==1.1.14",
+  "openai==2.54.0",
+  "langgraph==1.2.14",
+  "langgraph-checkpoint-sqlite==3.1.2",
+  "aiosqlite==0.21.0",
+]
+
+[project.optional-dependencies]
+mysql = ["pymysql==1.2.0"]
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+  "pytest-asyncio==1.3.0",
+  "ruff==0.14.6",
+]
+
+[build-system]
+requires = ["hatchling==1.28.0"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = ["live: explicit opt-in only; may incur provider charges"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/worthpilot/api.py" = ["B008"]

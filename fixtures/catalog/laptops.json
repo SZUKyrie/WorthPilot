@@ -1,0 +1,18 @@
+{
+  "metadata": {
+    "nature": "synthetic",
+    "authored_at": "2026-12-23T00:00:00Z",
+    "license": "CC0-1.0",
+    "purpose": "Constructed for development tests only. Names, specifications, and prices are fictional and do not represent real merchants. Collection time is recorded when the fixture tool reads the data.",
+    "market": "EBAY_US",
+    "currency": "USD"
+  },
+  "items": [
+    {"candidate_id":"demo-aurora-16","brand":"Fictional Aurora","model":"Study 14","cpu":"Demo CPU A","ram_gb":16,"storage_gb":512,"condition":"new","offer":{"source":"synthetic_catalog","source_item_id":"aurora","variant_id":"16-512-new","market":"EBAY_US","currency":"USD","price":"749.99","shipping":"20.00","tax":null,"other_fees":"0.00","url":null}},
+    {"candidate_id":"demo-aurora-8","brand":"Fictional Aurora","model":"Study 14","cpu":"Demo CPU A","ram_gb":8,"storage_gb":256,"condition":"new","offer":{"source":"synthetic_catalog","source_item_id":"aurora","variant_id":"8-256-new","market":"EBAY_US","currency":"USD","price":"499.00","shipping":"0.00","tax":null,"other_fees":"0.00","url":null}},
+    {"candidate_id":"demo-orbit-used","brand":"Fictional Orbit","model":"Work 15","cpu":"Demo CPU B","ram_gb":32,"storage_gb":1024,"condition":"used","offer":{"source":"synthetic_catalog","source_item_id":"orbit-used","variant_id":"32-1024-used","market":"EBAY_US","currency":"USD","price":"599.00","shipping":"15.00","tax":null,"other_fees":"0.00","url":null}},
+    {"candidate_id":"demo-pine-32","brand":"Fictional Pine","model":"Create 14","cpu":"Demo CPU C","ram_gb":32,"storage_gb":1024,"condition":"new","offer":{"source":"synthetic_catalog","source_item_id":"pine","variant_id":"32-1024-new","market":"EBAY_US","currency":"USD","price":"999.00","shipping":null,"tax":null,"other_fees":null,"url":null}},
+    {"candidate_id":"demo-mist-unknown","brand":"Fictional Mist","model":"Air 13","cpu":null,"ram_gb":null,"storage_gb":512,"condition":"unknown","offer":{"source":"synthetic_catalog","source_item_id":"mist","variant_id":null,"market":"EBAY_US","currency":"USD","price":"699.00","shipping":null,"tax":null,"other_fees":null,"url":null}},
+    {"candidate_id":"demo-summit-32","brand":"Fictional Summit","model":"Studio 16","cpu":"Demo CPU D","ram_gb":32,"storage_gb":1024,"condition":"new","offer":{"source":"synthetic_catalog","source_item_id":"summit","variant_id":"32-1024-new","market":"EBAY_US","currency":"USD","price":"1299.00","shipping":"0.00","tax":"0.00","other_fees":"0.00","url":null}}
+  ]
+}
