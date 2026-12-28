@@ -1,60 +1,60 @@
-# 面试讲解与可核对表述
+# Interview notes and checkable statements
 
-核对日期：2026-12-23。仅按自己实际承担并能解释的工作使用以下材料，不把 AI 辅助产出、团队工作或参考项目写成个人独立成果。新版 DAG 已真实实测一轮，但仅部分链路验证、严格验收未全通过；依据为 `.data/dag-live-acceptance/receipt.json`，数字详见 `docs/testing.md`，不使用旧 `action_loop` 回执替代。
+Checked 2026-12-23. Use the following material only for work you actually did and can explain; do not present AI-assisted output, team work, or reference projects as your own independent results. The new DAG has had one real run, but only part of the chain was verified and strict acceptance did not fully pass; the basis is `.data/dag-live-acceptance/receipt.json`, with numbers in `docs/testing.md`; do not substitute the old `action_loop` receipt.
 
-## 一分钟项目介绍
+## One-minute project intro
 
-WorthPilot 是本地单用户、只读的笔记本购物决策工作台，不自动下单。用户用结构化表单确认市场、币种和硬条件；外层 LangGraph 管理规划、执行、复核与发布，内层执行受校验 DAG。工具证据先持久化，再做确定性约束比较，模型不能凭标题补规格或自行放宽预算。修改需求时，作用域与有效期允许的搜索/详情可以复用，受影响步骤重跑；长期软偏好只有明确同意才保存并显式应用。
+WorthPilot is a local single-user, read-only laptop shopping decision workbench; it does not auto-order. The user confirms market, currency, and hard constraints via a structured form; an outer LangGraph manages planning, execution, review, and publishing, and an inner validated DAG executes. Tool evidence is persisted first, then compared deterministically against constraints; the model cannot infer specs from titles or loosen the budget. When requirements change, search/details within scope and validity may be reused while affected steps rerun; long-term soft preferences are saved only with explicit consent and applied explicitly.
 
-## 可用于简历的事实句
+## Resume-ready factual bullets
 
-- 实现受限动态 DAG 与 JSON Ref：工具白名单、参数二次校验、环/依赖检查、分层有界并发和依赖失败传播。
-- 设计 Reviewer 局部重规划与持久化结果复用，以作用域、工具版本、参数、TTL 和依赖闭包控制失效；比较始终按当前需求重算。
-- 建立共享调用预算、revision/执行权保护和证据核验链路，区分规则回退与模型审核，避免把失败或旧结果包装成成功。
-- 实现显式跨会话软偏好管理：服务端 owner/品类隔离、乐观并发和删除墓碑；默认 SQLite，可选 MySQL，后者未真实联调。
+- Implemented a restricted dynamic DAG and JSON Ref: tool allowlist, second-pass argument validation, cycle/dependency checks, layered bounded concurrency, and dependency-failure propagation.
+- Designed Reviewer partial replanning and persisted result reuse, controlling invalidation with scope, tool version, arguments, TTL, and dependency closure; comparison always recomputes for the current request.
+- Built a shared call budget, revision/execution-ownership guards, and an evidence-verification chain that distinguishes rule fallback from model audit and avoids packaging failures or stale results as success.
+- Implemented explicit cross-session soft preference management: server-side owner/category isolation, optimistic concurrency, and delete tombstones; SQLite by default, MySQL optional and not tested live.
 
-不要附加没有测量依据的 QPS、降本比例、准确率、用户数、生产可用性或商业收益。也不要把这些句子描述为无限自主 Agent、完整恢复系统或已上线多租户平台。
+Do not attach unmeasured QPS, cost-reduction ratios, accuracy, user counts, production availability, or business returns. Do not describe these as an unbounded autonomous Agent, a complete recovery system, or a shipped multi-tenant platform.
 
-## 常见追问
+## Common follow-ups
 
-### 为什么用双层图，而不是一段固定流程？
+### Why a two-layer graph rather than a fixed flow?
 
-外层控制轮次、停止和发布；内层根据本轮计划表达工具依赖与独立分支。两者职责分离，避免模型自己掌握调度、权限或预算。scripted 和无效计划降级仍使用模板，但必须标明来源；不能用模板演示冒充动态模型规划。对应 `backend/src/worthpilot/dag_agent.py`、`dag.py`。
+The outer layer controls rounds, stopping, and publishing; the inner layer expresses tool dependencies and independent branches from this round's plan. Separating the two keeps scheduling, permissions, or budget out of the model's hands. scripted and invalid-plan fallback still use a template, but its origin must be labelled; a template demo cannot pass as dynamic model planning. Corresponds to `backend/src/worthpilot/dag_agent.py`, `dag.py`.
 
-### 复用为什么不能只比较参数或输出？
+### Why can't reuse compare only arguments or output?
 
-相同参数可能处于不同 owner、会话、市场、币种、授权或 demo/live 范围。输出相同也不证明依赖仍可复用。只有成功、只读、允许缓存且未过期的节点可命中，所有依赖还必须在本轮实际复用；上游重跑就让受影响后代重跑。TTL 不因命中续期，指纹不是权限凭证。商品缓存限同会话，跨会话保存的是枚举偏好。
+The same arguments may be in a different owner, session, market, currency, authorization, or demo/live scope. Identical output does not prove dependencies are still reusable. Only successful, read-only, cache-allowed, unexpired nodes may hit, and all dependencies must actually be reused this round; if an upstream reruns, affected descendants rerun. TTL is not renewed on a hit, and fingerprints are not permission credentials. Product caching is per session; what is saved across sessions is enum preferences.
 
-### 怎样证明局部重规划不是全量重跑？
+### How to prove partial replanning is not a full rerun?
 
-展示 `backend/tests/test_dag_pipeline.py` 中暂时失败详情的局部补查，以及修改最低 RAM 后的持久化复用断言；工作台展示真实 step 记录和原因。离线 demo/scripted fixture 的首次工具尝试为 7，修改 RAM 后为 0，比较仍重算，模型调用为 0。**7→0 仅是该 fixture 用例**，不是线上降本比例、通用命中率或模型效率测量。真实源默认禁用缓存，不能外推结果。
+Show the partial top-up for a temporarily failed detail in `backend/tests/test_dag_pipeline.py`, and the persisted-reuse assertion after changing the minimum RAM; the workbench shows real step records and reasons. In the offline demo/scripted fixture the first tool attempts are 7 and 0 after changing RAM; comparison still recomputes and model calls are 0. **7→0 is only that fixture case**, not an online cost-reduction ratio, general hit rate, or model-efficiency measurement. Real sources disable caching by default, so the result cannot be extrapolated.
 
-### 循环为什么一定有界？
+### Why is the loop necessarily bounded?
 
-服务器限制默认 3 次复核、2 次重规划、12 次外部工具尝试，和参考的 3/2/8 有明确差异；另有默认 4 次模型请求、3 并发与超时。`Repository.reserve` 原子预留，重试也消耗同一预算。无进展、重复失败或额度不足可更早停止，不承诺用满所有轮数；终止后不追加模型审核。
+Server limits default to 3 reviews, 2 replans, and 12 external tool attempts, which deliberately differs from the reference 3/2/8; there are also default 4 model requests, concurrency 3, and timeouts. `Repository.reserve` reserves atomically, and retries consume the same budget too. No progress, repeated failures, or exhausted quota may stop earlier — it does not promise to use all rounds; after a stop no further model audit is appended.
 
-### LLM 再检查一次就能证明推荐真实吗？
+### Does one more LLM check prove the recommendation is real?
 
-不能。模型只看有裁剪说明的证据投影，确定性校验在模型前后都运行。价格/币种/链接必须与原证据一致，硬条件失败不能被模型覆盖。允许的模型不可用情况标成 `rules_fallback`；模型明确否定或引用不匹配则拒绝。该审核也不为商家营销文案或 XHS 不可信主观体验背书。对应 `evidence_store.py`、`verification.py`。
+No. The model sees only an evidence projection with trimming notes; deterministic validation runs both before and after the model. Price/currency/links must match the original evidence, and hard-constraint failures cannot be overridden by the model. Allowed model-unavailable cases are labelled `rules_fallback`; explicit model rejection or reference mismatch is refused. This audit also does not vouch for merchant marketing copy or XHS untrusted subjective experiences. Corresponds to `evidence_store.py`, `verification.py`.
 
-### 有数据库和 checkpoint，就支持恢复了吗？
+### With a database and checkpoint, is recovery supported?
 
-没有完整支持。revision、claim token 和事务防止取消/改条件后的迟到写入，持久化记录允许回看与安全复用，但尚无同一 run 授权恢复和自动崩溃恢复。授权/澄清后需提交新 revision、新 run，预算独立；已经到达平台的请求不保证撤销。
+Not completely. Revision, claim token, and transactions prevent late writes after cancel or requirement changes; persisted records allow review and safe reuse, but there is still no same-run authorization resume and no automatic crash recovery. After authorization/clarification a new revision and new run with an independent budget must be submitted; requests already delivered to a platform are not guaranteed withdrawn.
 
-### 真实验收是不是全通过？
+### Did live acceptance fully pass?
 
-不是。新版实际生成模型 Ref 计划并读取 Shop 证据，但部分详情失败，已有证据全部 `unknown`；模型 Reviewer 明确停止，无推荐。业务运行是 `partial`，最终规则校验是 `valid`，却没有进行 LLM 回答审核（`model_not_requested`）。严格验收 7/8 项通过，`answer_audit` 未通过，回执为 `failed`。应保留该结果，说明安全停止和未覆盖环节，而非刷成成功或用剩余额度盲目重跑；不能声称真实三阶段全部验证。
+No. The new version did generate a model Ref plan and read Shop evidence, but some details failed and all existing evidence is `unknown`; the model Reviewer explicitly stopped with no recommendation. The business run is `partial`, the final rule verification is `valid`, but no LLM answer audit was performed (`model_not_requested`). Strict acceptance passed 7/8 items, `answer_audit` failed, and the receipt is `failed`. Keep that result and explain the safety stop and uncovered parts rather than turning it green or blindly rerunning with remaining quota; do not claim all three real stages were verified.
 
-### 为什么没有直接照搬 MySQL 和多用户方案？
+### Why not just copy MySQL and a multi-user design?
 
-当前目标是本地单用户，默认独立 SQLite 减少部署前提；偏好仓储支持显式 MySQL URL，但只有离线合同/方言覆盖，没有真实实例验收。owner/category 隔离不等于认证。偏好不从聊天推断，不保存临时预算，GET 不自动应用；删除保留版本墓碑，防止旧写恢复，不承诺物理擦除备份。
+The current goal is local single-user; a separate SQLite by default lowers deployment prerequisites. The preference store supports an explicit MySQL URL, but only has offline contract/dialect coverage and no real-instance acceptance. owner/category isolation does not equal authentication. Preferences are not inferred from chat, do not store temporary budgets, and GET does not apply automatically; deletion keeps a versioned tombstone so old writes cannot restore it, and physical backup erasure is not promised.
 
-## 演示与边界答法
+## Demo and boundary answers
 
-1. 先展示实际 data/model/engine 标签，再展示持久化计划、Ref、复用原因和 audit 方法；不要展示虚构思维链。
-2. 离线示例明确说是 synthetic fixture，改 RAM 后检查报告与采集时间，不只看 UI 是否出现绿色状态。
-3. 展示显式保存/应用/删除偏好，并说明这些动作不自动发起购物任务、不覆盖硬条件。
-4. 回答平台状态：Shop 真实路径仅 US/USD；新版 DAG 已实测但严格验收未全通过，旧回执独立；eBay、JD、XHS 各有权限阻塞，MySQL 未真实联调。
-5. 主动说明：当前为结构化表单，非完整自然语言多轮；无自动交易、多用户认证、同一 run 恢复或跨市场混币比较。测试范围查 `docs/testing.md`，不编造未执行结果。
+1. Show the actual data/model/engine labels first, then the persisted plan, Ref, reuse reasons, and audit method; do not show fabricated chain-of-thought.
+2. Clearly say the offline example is a synthetic fixture; after changing RAM check the report and collection time, not just whether the UI shows green.
+3. Show explicit save/apply/delete preference actions and explain they do not auto-start shopping tasks or override hard constraints.
+4. Answer source status: the Shop live path is US/USD only; the new DAG was live-tested but strict acceptance did not fully pass, and the old receipt is independent; eBay, JD, XHS each have permission blockers, and MySQL has not been tested live.
+5. Volunteer: the current entry is a structured form, not full natural-language multi-turn chat; no auto-trading, multi-user auth, same-run resume, or cross-market mixed-currency comparison. Check `docs/testing.md` for test scope and do not invent unexecuted results.
 
-延伸材料：`docs/feature-parity.md`、`docs/core-walkthrough.md`、`docs/decisions/0003-dag-and-memory.md`。本次仅核对本地代码与文档，不调用真实模型/API。
+Further reading: `docs/feature-parity.md`, `docs/core-walkthrough.md`, `docs/decisions/0003-dag-and-memory.md`. This round only checks local code and docs; no real model/API calls.

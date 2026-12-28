@@ -1,44 +1,44 @@
-# 京东官方只读实验链路
+# JD official read-only experimental path
 
-核对日期：2026-12-23。**状态：blocked，未做真实京东商品接口联调。**
+Checked 2026-12-23. **Status: blocked; no live JD product API integration has been done.**
 
-此模块不是京东网页爬虫，也不是无授权京东 MCP。它实现京东官方 JOS 签名协议和单一只读方法的离线可测 adapter；没有账号权限时不发请求，不切换 demo，不伪造价格或规格。
+This module is not a JD web scraper and not an unauthorized JD MCP. It implements the official JOS signing protocol and an offline-testable adapter for a single read-only method; without account permissions it sends no requests, does not switch to demo, and does not fabricate prices or specs.
 
-## 官方依据与本轮调查
+## Official basis and investigation this round
 
-一手依据均来自京东自身站点；未依赖第三方博客或未经确认的开源爬虫：
+First-hand basis all comes from JD's own sites; no third-party blogs or unconfirmed open-source scrapers were relied on:
 
-| 官方入口 | 本轮实际读取内容 |
+| Official entry | What was actually read this round |
 | --- | --- |
-| `https://jos.jd.com/apilist?apiGroupId=461&apiId=15153&apiName=jd.union.open.goods.query` | 关键词商品查询接口定义，版本 1.0，`goodsReqDTO`，`sceneId`，`skuIds`，`queryResult`，价格和商家字段 |
-| `https://joshome.jd.com/api/detail?id=15153&apiName=jd.union.open.goods.query` | 上述页面使用的公开文档 JSON；成功读取，不是商品业务调用 |
-| `https://joshome.jd.com/api/sdkExampleTemplate?id=15153` | 官方生成的 SDK 请求示例；核对 `UnionOpenGoodsQueryRequest` / `goodsReqDTO`，未安装 SDK |
-| `https://jos.jd.com/commondoc?listId=33` | API 调用方法详解：HTTPS 端点、系统参数、UTF-8、签名算法 |
-| `https://joshome.jd.com/doc/getChannelInfoListByTreeId?id=33` | 上述页面使用的公开文档 JSON；成功读取 |
-| `https://jos.jd.com/commondoc?listId=171` | 官方网关错误码；同时读取对应 `getChannelInfoListByTreeId?id=171` |
-| `https://union.jd.com/openplatform/api/v2?apiName=jd.union.open.goods.query` | 官方联盟目录页面及公开前端源码；页面文档请求受到 403 限制后停止，不规避限制 |
+| `https://jos.jd.com/apilist?apiGroupId=461&apiId=15153&apiName=jd.union.open.goods.query` | Keyword product query API definition, version 1.0, `goodsReqDTO`, `sceneId`, `skuIds`, `queryResult`, price and merchant fields |
+| `https://joshome.jd.com/api/detail?id=15153&apiName=jd.union.open.goods.query` | Public doc JSON used by the page above; read successfully, not a product business call |
+| `https://joshome.jd.com/api/sdkExampleTemplate?id=15153` | Officially generated SDK request example; checked `UnionOpenGoodsQueryRequest` / `goodsReqDTO`; SDK not installed |
+| `https://jos.jd.com/commondoc?listId=33` | API call method details: HTTPS endpoint, system params, UTF-8, signing algorithm |
+| `https://joshome.jd.com/doc/getChannelInfoListByTreeId?id=33` | Public doc JSON used by the page above; read successfully |
+| `https://jos.jd.com/commondoc?listId=171` | Official gateway error codes; also read corresponding `getChannelInfoListByTreeId?id=171` |
+| `https://union.jd.com/openplatform/api/v2?apiName=jd.union.open.goods.query` | Official union catalog page and public frontend source; the page doc request was rate-limited with 403, then stopped — limits were not evaded |
 
-官方公开目录 `https://joshome.jd.com/api/index` / `api/list?id=461` 用于确认真实 group/API ID，未猜测业务接口。JOS 文档可匿名读取不代表业务接口可匿名调用。
+The official public catalog `https://joshome.jd.com/api/index` / `api/list?id=461` was used to confirm real group/API IDs; no business interfaces were guessed. That JOS docs can be read anonymously does not mean business APIs can be called anonymously.
 
-本轮未核实到可匿名调用、可提供精确 SKU 规格的京东官方商品 MCP。第三方项目名称含“京东 MCP”不代表京东授权，本模块不安装或运行这些项目。不读取登录页面、不绕过验证码/风控、不导入其他项目凭证。
+This round found no JD official product MCP that is callable anonymously and provides exact SKU specs. A third-party project name containing "JD MCP" does not mean JD authorization; this module does not install or run such projects. It does not read login pages, bypass captchas/risk control, or import other projects' credentials.
 
-## 重要的当前协议限制
+## Important current protocol limits
 
-- `jd.union.open.goods.query` 文档明确写明“需要申请权限”；不是拿到 app key 就自动获准。
-- `sceneId=2` 需要独立场景权限；只有该场景允许传入主站 `skuIds`，并在有权限时通过 `materialUrl` 返回主站商品链接。
-- **官方输出 `skuId` 已标注下线**。不能只依据旧 SDK 示例中的该字段。本模块从 `sceneId=2` 返回的精确 `item.jd.com/<数字SKU>.html` 验证 SKU；如旧 `skuId` 同时出现，必须一致。
-- `sceneId=1` 返回联盟 `itemId` / `jingfen.jd.com/detail/...`，不是主站 SKU。本实现拒绝以其冒充具体主站变体，不自动切换场景。
-- `priceInfo.price` 是商品标价；`lowestPrice`、券后价、PLUS 价等不作为替代。使用 Decimal，不将元按分换算，不四舍五入补造价格。
-- 本适配器固定 `JD_CN` / `CNY`。币种是中国市场合同，不假称接口返回了 `currency` 字段，不自动汇率转换或跨币种比较。
-- `skuName` 仅作为搜索结果展示提示，不用于提取 RAM/硬盘/CPU/型号/成色。即使标题写“32GB 2TB 全新”，相应结构化字段仍未知。
-- 已核对接口没有可靠的笔记本 RAM/硬盘专用字段。通用 `spec`/`specName`/营销文案不作精确配置证据。`ram_gb`、`storage_gb`、`cpu`、`model` 保持 `None`，`condition=unknown`。
-- `stockState` 官方说明仅供 ToB 选品参考、ToC 不适用，所以 `offer.available=None`。`isFreeShipping` 存在条件语义，不据此补运费为零；税费和其他费用同样未知。
+- `jd.union.open.goods.query` docs explicitly say "requires applying for permission"; having an app key does not automatically grant it.
+- `sceneId=2` requires separate scene permission; only that scene allows passing main-site `skuIds` and, with permission, returns main-site product links via `materialUrl`.
+- **Official output `skuId` is marked deprecated**. Cannot rely on that field alone from old SDK examples. This module verifies the SKU from the exact `item.jd.com/<numeric SKU>.html` returned by `sceneId=2`; if the old `skuId` appears too it must match.
+- `sceneId=1` returns union `itemId` / `jingfen.jd.com/detail/...`, not a main-site SKU. This implementation refuses to pass that off as a concrete main-site variant and does not auto-switch scenes.
+- `priceInfo.price` is the list price; `lowestPrice`, post-coupon price, PLUS price, etc. are not substituted. Decimals are used; yuan is not converted from fen, and prices are not rounded to fabricate them.
+- This adapter is fixed to `JD_CN` / `CNY`. The currency is a China-market contract; it does not pretend the API returned a `currency` field, does not auto-FX, and does not compare across currencies.
+- `skuName` is only a search-result display hint and is not used to extract RAM/disk/CPU/model/condition. Even if the title says "32GB 2TB new", the structured fields stay unknown.
+- No reliable laptop RAM/storage-specific field was found in the checked API. Generic `spec`/`specName`/marketing copy are not exact config evidence. `ram_gb`, `storage_gb`, `cpu`, `model` stay `None`, `condition=unknown`.
+- `stockState` is officially for ToB sourcing reference only and not applicable to ToC, so `offer.available=None`. `isFreeShipping` has conditional semantics and is not used to set shipping to zero; tax and other fees are likewise unknown.
 
-因此，即使授权后查询成功，也可能没有能通过内存、硬盘、成色硬约束的候选。报告必须输出“证据不足/未知”，不能因此偷偷补规格或保证可购买。
+So even after authorization a query may succeed with no candidate passing RAM, storage, or condition hard constraints. The report must output "insufficient evidence/unknown" and cannot quietly fill specs or guarantee purchasability.
 
-## 主任务调用合同
+## Main task call contract
 
-模块：`worthpilot.jd`。
+Module: `worthpilot.jd`.
 
 ```python
 from worthpilot.jd import JD_ENDPOINT, JdAdapter, JdConfig
@@ -55,53 +55,53 @@ config = JdConfig(
 adapter = JdAdapter(config, client)
 ```
 
-`scene2_approved` **必须由独立、明确的授权确认映射**，不得在工厂里写死 `True`，也不能把通用访问许可自动等同于该场景许可。主 Settings 建议增加 `jd_scene2_approved` 和 `jd_endpoint`；未填写端点/场景许可时保留阻塞。
+`scene2_approved` **must be mapped from an independent, explicit authorization confirmation** — never hard-coded `True` in the factory, and generic access permission must not be automatically equated with that scene permission. The main Settings should add `jd_scene2_approved` and `jd_endpoint`; missing endpoint/scene permission keeps it blocked.
 
-主任务也可不用显式 SecretStr，而指定 `app_key_env` / `app_secret_env` 引用进程环境变量；默认名称为 `JD_APP_KEY` / `JD_APP_SECRET`。显式值（包括空值）优先，不会因为空值从别处“找一个可用密钥”。本模块不扫描配置目录、不启动 Codex、不读取模型网关凭证。
+The main task may also specify `app_key_env` / `app_secret_env` referring to process environment variables instead of explicit SecretStr; default names are `JD_APP_KEY` / `JD_APP_SECRET`. Explicit values (including empty) take priority; an empty value will not "look elsewhere for a usable key". This module does not scan config directories, does not start Codex, and does not read model gateway credentials.
 
-方法：
+Methods:
 
-- `search(request: ShoppingRequest, query: str | None = None) -> list[str]`：仅 `JD_CN/CNY/laptop`；默认关键词“笔记本电脑”；一页、最多 6 个具体 SKU。
-- `details(item_id: str) -> ProductCandidate`：仅允许当前 adapter 搜索返回的 ID；再次调用同一个官方 `goods.query` 方法，以 `sceneId=2, skuIds=[精确ID]` 核对，不伪造未知的详情方法。
-- `search_view: list[dict]`：与当前 Agent 拼接契约一致；每项含 `id/title/url`、拒绝数量、标题非规格证据提示；可供 Agent 选择已搜索 ID。`search_notices` 单独保留非精确 SKU 拒绝计数。
-- `capabilities()`：只读方法白名单、市场、币种、请求/候选上限、规格能力和未验证状态。
-- `health()`：本地配置/权限门槛检查，**不发网络请求**；返回 `blocked` 或 `configured_not_verified`，不返回假健康探针成功。
+- `search(request: ShoppingRequest, query: str | None = None) -> list[str]`: `JD_CN/CNY/laptop` only; default keyword "笔记本电脑" (laptop); one page, at most 6 concrete SKUs.
+- `details(item_id: str) -> ProductCandidate`: only IDs returned by this adapter's search are allowed; calls the same official `goods.query` method again with `sceneId=2, skuIds=[exact ID]` to verify; does not fabricate an unknown detail method.
+- `search_view: list[dict]`: matches the current Agent concatenation contract; each item has `id/title/url`, rejection count, and a title-is-not-spec-evidence note; allows the Agent to choose from searched IDs. `search_notices` separately keeps non-exact-SKU rejection counts.
+- `capabilities()`: read-only method allowlist, market, currency, request/candidate limits, spec capability, and unverified status.
+- `health()`: local config/permission gate check, **makes no network request**; returns `blocked` or `configured_not_verified`, not a fake healthy probe success.
 
-调用方提供干净的 `httpx.AsyncClient`（不要设置带自动重试的 transport 或放入无关 Cookie/Authorization），adapter 不拥有或关闭该 client。每个运行使用独立 adapter；`allowed_ids` 是本轮候选白名单，新搜索清空，不跨用户/任务共享。
+The caller provides a clean `httpx.AsyncClient` (no auto-retry transport, no unrelated Cookie/Authorization), and the adapter neither owns nor closes it. Each run uses its own adapter; `allowed_ids` is this round's candidate allowlist, cleared on a new search, and not shared across users/tasks.
 
-如有合法用户委托授权，可配置 `access_token: SecretStr` 或显式 `access_token_env`；文档对此方法标记 `auth=false`，未默认要求 token。显式引用 token 环境变量却缺失时阻塞，不静默忽略。
+With legitimate user delegation, `access_token: SecretStr` or explicit `access_token_env` can be configured; docs mark this method `auth=false` and no token is required by default. If an explicitly referenced token env var is missing, block; do not silently ignore.
 
-### 域与证据接线
+### Domain and evidence wiring
 
-主任务负责扩展既有域枚举：`JD_CN`、`CNY`、`Offer.source=jd_union`、`Evidence.source_kind=jd_authorized`，以及按本次请求市场选择 adapter；本模块不改配置、pipeline、API 或 UI。
+The main task extends existing domain enums: `JD_CN`, `CNY`, `Offer.source=jd_union`, `Evidence.source_kind=jd_authorized`, and selects the adapter by this request's market; this module does not change config, pipeline, API, or UI.
 
-返回的 `ProductCandidate.field_sources` / `source_excerpts` 包含具体字段路径及最小值；不持久化完整原始响应、优惠券、营销文案、订单信息或签名。由调用方生成 Evidence 的 `evidence_id`、owner/run/tool execution、`collected_at/expires_at`，并关联到具体候选。
+Returned `ProductCandidate.field_sources` / `source_excerpts` include concrete field paths and minimum values; no full raw responses, coupons, marketing copy, order info, or signatures are persisted. The caller generates Evidence `evidence_id`, owner/run/tool execution, `collected_at/expires_at`, and associates it with the concrete candidate.
 
-权限门槛 `storage_approved` 必须覆盖当地保存策略；它不是取得许可的操作。本轮未确认账号的数据再利用/缓存期限，不能宣传默认允许长期存储。接线方应使用既有本地证据到期/删除机制，不启用跨运行京东缓存；证据 TTL 可从本地 15 分钟保守值起，但始终取账号条款允许期限的更短者，条款不清楚就不勾选保存许可。
+The gate `storage_approved` must cover the local storage policy; it is not an operation to obtain permission. This round did not confirm the account's data-reuse/cache retention period, so long-term storage cannot be advertised as allowed by default. Wiring should use the existing local evidence expiry/deletion mechanism and not enable cross-run JD caching; evidence TTL may start from the local conservative 15-minute value, but always the shorter of that and the account terms' allowed period — if terms are unclear, do not tick storage permission.
 
-### 请求协议
+### Request protocol
 
-- 唯一端点：显式 `https://api.jd.com/routerjson`。拒绝任意代理、HTTP、其他 JOS 风格端点及重定向，不拼接 `/api`。
-- 系统字段：`method`、`app_key`、GMT+8 `timestamp`、本方法版本 `v=1.0`、`360buy_param_json`、可选 `access_token`、`sign`。
-- 签名：除 sign 外的参数按 key 升序连接 key/value，secret 包裹两端，UTF-8 MD5 后大写。算法按京东协议要求使用 MD5，不作为通用安全哈希建议。
-- POST 表单，不把凭证放进 URL。调用方和部署日志禁止记录请求 body / headers。
-- 默认请求超时 15 秒、最多 12 次 HTTP 尝试、最多 1 MB 响应、JSON 深度上限 20；失败计入，**不自动重试**。主任务仍须原子预留共享工具预算、处理取消/总时限。
-- 接受官方 `jd_union_open_goods_query_responce.queryResult` 的对象或 JSON 字符串；解析 Decimal；业务 `201` 才当无匹配。其他错误不当空目录，不降级为 demo。
-- 商品链接仅保留精确 `item.jd.com/<SKU>.html`，规范化为 HTTPS；不跟踪返佣链接、短链、联盟 ID 链接、checkout/cart 链接，也不发起商品页面抓取。
+- Single endpoint: explicit `https://api.jd.com/routerjson`. Rejects arbitrary proxies, HTTP, other JOS-style endpoints, and redirects; does not append `/api`.
+- System fields: `method`, `app_key`, GMT+8 `timestamp`, this method's version `v=1.0`, `360buy_param_json`, optional `access_token`, `sign`.
+- Signing: all params except sign joined as key/value in ascending key order, secret wrapped at both ends, UTF-8 MD5 then uppercase. The algorithm uses MD5 per JD protocol requirements and is not a general security-hash recommendation.
+- POST form, credentials never in the URL. Caller and deployment logs must not record request body / headers.
+- Default request timeout 15 s, at most 12 HTTP attempts, at most 1 MB response, JSON depth limit 20; failures count and are **not auto-retried**. The main task must still atomically reserve the shared tool budget and handle cancel/total deadline.
+- Accepts the official `jd_union_open_goods_query_responce.queryResult` object or JSON string; parses Decimal; only business `201` counts as no match. Other errors are not treated as an empty catalog and do not degrade to demo.
+- Product links keep only exact `item.jd.com/<SKU>.html`, normalized to HTTPS; no tracking affiliate links, short links, union-ID links, checkout/cart links, and no product page scraping.
 
-## 外部阻塞和真实验收
+## External blockers and live acceptance
 
-本轮仅检查相关环境变量是否存在，未输出值：`JD_APP_KEY`、`JD_APP_SECRET`、`JD_ACCESS_TOKEN` 等未提供。没有进行签名业务请求、登录、申请权限、购买或下单；没有调用任何付费模型。
+This round only checked whether relevant env vars exist without printing values: `JD_APP_KEY`, `JD_APP_SECRET`, `JD_ACCESS_TOKEN`, etc. are not provided. No signed business request, login, permission application, purchase, or order was done; no paid model was called.
 
-真实启动之前需要：
+Before a real start the following are needed:
 
-1. 用户自有京东联盟/JOS 应用及应用密钥，不复制第三方项目凭证。
-2. 官方确认 `jd.union.open.goods.query` 权限及 `sceneId=2` 权限。
-3. 明确最小事实/证据保存权限与保留期限。
-4. 显式启用 endpoint、allow_calls 和三项授权/保存确认。
-5. 用户许可下进行有界只读搜索和单 SKU 详情验收，记录实际请求次数、返回 SKU、价格采集时间、证据缺失及官方错误码；不日志化凭证。
+1. User-owned JD union/JOS app and app secret; do not copy third-party project credentials.
+2. Official confirmation of `jd.union.open.goods.query` permission and `sceneId=2` permission.
+3. Explicit minimal fact/evidence storage permission and retention period.
+4. Explicitly enable endpoint, allow_calls, and the three authorization/storage confirmations.
+5. With user permission, run a bounded read-only search and single-SKU detail acceptance, recording actual request count, returned SKUs, price collection time, missing evidence, and official error codes; never log credentials.
 
-离线验证命令（MockTransport，不联网、不收费）：
+Offline verification commands (MockTransport, no network, no cost):
 
 ```bash
 cd backend
@@ -109,29 +109,29 @@ cd backend
 .venv/bin/ruff check src/worthpilot/jd.py tests/test_jd.py
 ```
 
-离线通过只证明协议构造和失败防护符合这些测试，**不证明账号已授权、真实商品已取到或京东链路已跑通**。
+Offline passing only proves protocol construction and failure guards match these tests; **it does not prove the account is authorized, real products were fetched, or the JD path works**.
 
-本轮实际验证：64 项离线 MockTransport 测试通过，所改 Python 文件的 Ruff 检查及格式检查通过；无京东业务网络调用、无模型调用。
+Actually verified this round: 64 offline MockTransport tests pass, and Ruff check and format check pass on the changed Python files; no JD business network calls, no model calls.
 
-## 2026-12-26：F5 京东浏览器兜底（已实现基础版本，未真实联网验证）
+## 2026-12-26: F5 JD browser fallback (basic version implemented, not live-verified)
 
-状态：**已实现基础版本**，仅离线测试通过；本机没有运行真实浏览器访问京东，也没有登录态或风控页面实测记录。它不是京东官方 API，也不是官方 MCP。
+Status: **basic version implemented**, only offline tests pass; no real browser visited JD on this machine, and there is no record of logged-in or risk-control page testing. It is not the official JD API and not the official MCP.
 
-触发条件：`WP_DATA_MODE=live`、请求市场为 `JD_CN`（CNY）、且官方京东入口仍被阻塞（凭证或授权未配置）。Demo 模式不触发，仍走原有 demo 流程。
+Trigger: `WP_DATA_MODE=live`, request market `JD_CN` (CNY), and the official JD entry is still blocked (credentials or authorization not configured). Demo mode does not trigger it and follows the existing demo flow.
 
-流程：
+Flow:
 
-1. 聊天中先发出 `jd_browser_access` 授权请求（解释 Why / What happens / Sign-in，说明使用专用浏览器配置、只读搜索页展示价、不是券后价/最终价、低频、不绕过验证码与风控、拒绝后不使用任何其他自动入口）。用户同意前不打开浏览器、不发任何请求。
-2. 用户回复允许后才执行：`worthpilot.jd_browser.JdBrowserAdapter` 用专用浏览器 profile（`WP_DATA_DIR/jd-browser-profile`，不是用户日常浏览器）以无头模式打开 `https://search.jd.com/Search?keyword=...`，只解析 `li.gl-item[data-sku]` 的标题与 `.p-price` 展示价，最多 6 条；`Offer.source="jd_browser"`，`price_scope=search_page_display_price`。
-3. 回复只展示搜索页展示价并注明不是券后价/最终价、规格未经核验。
-4. 遇到登录页：打开专用浏览器窗口让用户自己登录（不代登录、不碰密码、不扫码）；授权保持 granted 但未执行，用户回复 yes 后重试；回复 no 则撤销授权并停止，不再使用其他自动入口。
-5. 遇到验证码/风控页：立即停止、不重试，进入退避窗口（30 秒起，指数翻倍，封顶 300 秒），回复说明永不绕过验证码或风控。
-6. 低频与串行：同进程内线程锁串行，两次请求至少间隔 `WP_JD_BROWSER_MIN_INTERVAL_SECONDS`（默认 8 秒，最小 8）+ 抖动（默认 0–4 秒）；同一关键词结果缓存 `WP_JD_BROWSER_CACHE_TTL_SECONDS`（默认 300 秒，最小 300）。
-7. 地址白名单只允许 HTTPS 的 `www.jd.com` 与 `search.jd.com`，拒绝 userinfo、端口、其他域名；关键词限制长度 200、拒绝控制字符与 `://`。
-8. 未显式启用（`WP_ALLOW_JD_BROWSER_CALLS=true`）或没有专用 profile 目录时直接阻塞，不尝试其他入口。
+1. Chat first sends a `jd_browser_access` authorization request (explaining Why / What happens / Sign-in; states it uses a dedicated browser profile, read-only search-page display price, not post-coupon/final price, low frequency, does not bypass captcha or risk control, and no other automatic entry is used after refusal). Before user consent no browser is opened and no request is sent.
+2. Only after the user replies yes: `worthpilot.jd_browser.JdBrowserAdapter` opens `https://search.jd.com/Search?keyword=...` in headless mode with a dedicated browser profile (`WP_DATA_DIR/jd-browser-profile`, not the user's daily browser), parses only the title and `.p-price` display price of `li.gl-item[data-sku]`, at most 6 items; `Offer.source="jd_browser"`, `price_scope=search_page_display_price`.
+3. The reply shows only the search-page display price and notes it is not post-coupon/final price and specs are unverified.
+4. On a login page: open a dedicated browser window for the user to log in themselves (no login on their behalf, no passwords, no QR scanning); authorization stays granted but unexecuted; retry after the user replies yes; reply no revokes authorization and stops, using no other automatic entry.
+5. On a captcha/risk-control page: stop immediately, no retry, enter a backoff window (starts at 30 s, doubles exponentially, capped at 300 s), and reply explaining captcha/risk control is never bypassed.
+6. Low frequency and serial: an in-process thread lock serializes; two requests are at least `WP_JD_BROWSER_MIN_INTERVAL_SECONDS` apart (default 8 s, minimum 8) plus jitter (default 0–4 s); same-keyword results cached for `WP_JD_BROWSER_CACHE_TTL_SECONDS` (default 300 s, minimum 300).
+7. Address allowlist allows only HTTPS `www.jd.com` and `search.jd.com`, rejecting userinfo, ports, other domains; keyword limited to 200 chars, rejecting control characters and `://`.
+8. Without explicit enablement (`WP_ALLOW_JD_BROWSER_CALLS=true`) or with no dedicated profile directory, block directly without trying other entries.
 
-配置（默认全部关闭，不启用时阻塞）：`WP_ALLOW_JD_BROWSER_CALLS`、`WP_JD_BROWSER_CHROME_PATH`（可选，自动查找 Chrome/Chromium/Edge）、`WP_JD_BROWSER_MIN_INTERVAL_SECONDS`、`WP_JD_BROWSER_JITTER_SECONDS`、`WP_JD_BROWSER_CACHE_TTL_SECONDS`、`WP_JD_BROWSER_TIMEOUT_SECONDS`（默认 30 秒）。profile 目录固定为 `WP_DATA_DIR/jd-browser-profile`。
+Config (all off by default; blocked when not enabled): `WP_ALLOW_JD_BROWSER_CALLS`, `WP_JD_BROWSER_CHROME_PATH` (optional; auto-finds Chrome/Chromium/Edge), `WP_JD_BROWSER_MIN_INTERVAL_SECONDS`, `WP_JD_BROWSER_JITTER_SECONDS`, `WP_JD_BROWSER_CACHE_TTL_SECONDS`, `WP_JD_BROWSER_TIMEOUT_SECONDS` (default 30 s). The profile directory is fixed to `WP_DATA_DIR/jd-browser-profile`.
 
-模块：`worthpilot.jd_browser`（配置、HTML 解析、Chrome 驱动、adapter）与 `worthpilot.jd_fallback`（授权流程、回复文案、执行入口）。聊天与 API 的 consent-reply 均接入了执行。
+Module: `worthpilot.jd_browser` (config, HTML parsing, Chrome driver, adapter) and `worthpilot.jd_fallback` (authorization flow, reply text, execution entry). Both chat and API consent-reply are wired to execution.
 
-离线验证：`backend/tests/test_jd_browser.py`（35 项，假驱动 + 假时钟，不启动浏览器、不联网）。不证明真实搜索页结构、登录态或风控表现；真实页面结构变化时可能解析为空（`parse_error`，不显示价格）。
+Offline verification: `backend/tests/test_jd_browser.py` (35 tests, fake driver + fake clock, no browser, no network). Does not prove real search-page structure, login state, or risk-control behavior; when real page structure changes parsing may be empty (`parse_error`, no price shown).

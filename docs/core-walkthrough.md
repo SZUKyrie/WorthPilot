@@ -1,87 +1,87 @@
-# 核心代码导读：双层图、证据与偏好
+# Core code tour: two-layer graph, evidence, and preferences
 
-核对日期：2026-12-23。按当前默认 `WP_AGENT_ENGINE=dag` 讲解；旧 `action_loop` 保留兼容。实现与离线测试已有记录；新版已完成一轮真实实测，但仅部分链路验证、严格验收未全通过，依据为 `.data/dag-live-acceptance/receipt.json`，详细数字见 `docs/testing.md`。
+Verified 2026-12-23. This tour follows the current default `WP_AGENT_ENGINE=dag`; the old `action_loop` is kept for compatibility. Implementation and offline tests are on record; the new version has had one real acceptance run, but only part of the chain was verified and strict acceptance did not fully pass. The basis is `.data/dag-live-acceptance/receipt.json`; detailed numbers are in `docs/testing.md`.
 
-## 1. 从一次请求看双层图
+## 1. Two-layer graph seen from one request
 
-先读 `backend/src/worthpilot/api.py`、`persistence.py`、`worker.py` 和 `pipeline.py`。API 保存需求 revision 和 run；独立 worker 领取执行权，`execute_run` 检查模式、引擎及来源门槛后选择执行图。浏览器只读事件/结果，不承担任务调度。
+Start with `backend/src/worthpilot/api.py`, `persistence.py`, `worker.py`, and `pipeline.py`. The API saves the request revision and run; the separate worker claims execution ownership, and `execute_run` checks mode, engine, and source gates before choosing the execution graph. The browser only reads events/results; it does no task scheduling.
 
 ```text
-外层 LangGraph：plan → execute → review → publish
+outer LangGraph: plan → execute → review → publish
                  ↑                 │
                  └──── replan ─────┘
 
-内层工具 DAG（模板示例，不代表所有模型计划）：
+inner tool DAG (template example, not every model plan):
  search → detail_0 … detail_5 → compare
-          独立详情同层、最多 3 并发
+          independent details share a layer, at most 3 concurrent
 ```
 
-`dag_agent.py` 的 `DagShoppingAgent.graph` 负责外层轮次和决策；`dag.py` 的 `DagExecutor` 只执行一轮受校验计划，不调用模型、不自己重规划。SQLite checkpointer 保存外层状态，业务库保存需求、证据、预算和执行记录；有检查点不表示已实现自动恢复。
+`DagShoppingAgent.graph` in `dag_agent.py` owns the outer rounds and decisions; `DagExecutor` in `dag.py` only executes one validated plan — it never calls models and never replans on its own. The SQLite checkpointer stores outer state; the business database stores requests, evidence, budgets, and execution records; having a checkpoint does not mean automatic recovery is implemented.
 
-`plan` 在 live 模式调用结构化 Planner；scripted 使用模板。非法/不完整计划可退到明确标识的模板，不把降级叫作模型成功，也不将 live 数据偷偷替换为 fixture。
+`plan` calls the structured Planner in live mode and uses the template in scripted mode. An invalid/incomplete plan may fall back to an explicitly labelled template; the fallback is never called a model success, and live data is never silently swapped for fixtures.
 
-## 2. Ref 为什么不是任意工具调用
+## 2. Why Ref is not an arbitrary tool call
 
-`PlanStep` 保存 `step_id/tool_name/arguments/depends_on/goal`。例如详情节点的参数：
+`PlanStep` stores `step_id/tool_name/arguments/depends_on/goal`. For example, a detail step's arguments:
 
 ```json
 {"item_ids":{"$ref":{"step_id":"search","path":["slots",0]}}}
 ```
 
-该节点还必须声明 `depends_on: ["search"]`。`search` 输出六个槽位，每槽为零或一个候选 ID；空槽不发详情请求。Ref 沿 JSON 字典/列表取值，不使用 eval、属性访问或字符串代码插值。
+That step must also declare `depends_on: ["search"]`. `search` outputs six slots, each zero or one candidate ID; an empty slot issues no detail request. Ref walks JSON dicts/lists only — no eval, attribute access, or string code interpolation.
 
-`validate_plan` 先检查唯一 ID、服务端只读工具白名单、依赖存在、无环以及 Ref 只能指向声明祖先。静态参数先校验，未解析 Ref 只做可行的部分 schema 检查；运行时解析成功后再完整 Pydantic 校验。自定义校验不能假称已在静态阶段全部完成。
+`validate_plan` first checks unique IDs, the server's read-only tool allowlist, dependency existence, acyclicity, and that Refs only target declared ancestors. Static arguments are validated first; unresolved Refs only get the partial schema checks that are possible; after runtime resolution, the full Pydantic validation runs again. Custom validators are not falsely claimed to have run at the static stage.
 
-执行器按拓扑层等待，每层受 semaphore 限制；上游失败不会被替换成空值继续执行，依赖节点记录失败，独立分支可完成。预算/取消等控制异常向外传播。购物层再限制一次搜索、至少一个详情与一个最终比较，并校验详情 ID 属于本次合法搜索范围。
+The executor waits layer by layer in topological order, each layer bounded by a semaphore; an upstream failure is not replaced with an empty value to keep going — dependent steps record failure while independent branches can finish. Control exceptions such as budget/cancel propagate out. The shopping layer additionally restricts the plan to one search, at least one detail, and one final compare, and validates that detail IDs belong to the current search's allowed range.
 
-## 3. 安全缓存是依赖闭包
+## 3. Safe caching is a dependency closure
 
-阅读 `DagExecutor._reuse_reason` 和 `DagShoppingAgent.result`，复用需要同时满足：
+Read `DagExecutor._reuse_reason` and `DagShoppingAgent.result`. Reuse requires all of:
 
-1. 工具只读且允许复用，旧步骤成功，结果未过期。
-2. owner、session、市场、币种、数据模式、来源和授权作用域相同；指纹不是认证或数字签名，持久化仓储仍需权限控制。
-3. 原始步骤定义（包括 Ref 与目标）、解析后的标准化参数、工具版本、TTL 策略、输出及依赖指纹一致。
-4. 每个直接依赖在本次执行中也复用了旧结果。此条件逐层传递，所以任一上游重新执行，即使输出相同，所有受影响后代仍重跑。
+1. The tool is read-only and reusable, the previous step succeeded, and the result is not expired.
+2. owner, session, market, currency, data mode, source, and authorization scope match; fingerprints are not authentication or digital signatures, and the persistence layer still needs access control.
+3. The original step definition (including Ref and goal), normalized resolved arguments, tool version, TTL policy, output, and dependency fingerprints all match.
+4. Every direct dependency also reused its previous result in this execution. This holds transitively, so if any upstream re-executes — even with identical output — all affected descendants re-run.
 
-结果 TTL 不超过依赖最早到期时间，命中不会续期。当前购物工具默认 TTL 为 900 秒；live 缓存默认关闭，开启也不能越过来源保存许可。当前并没有完整的“价格/库存/静态规格多 TTL”产品策略。
+Result TTL is capped at the earliest dependency expiry; a hit never renews it. Shopping tools currently default to a TTL of 900 seconds; live caching is off by default and, even when enabled, cannot override source-storage permission. There is no complete "separate TTLs for price/stock/static specs" product policy yet.
 
-`previous_execution` 从同 owner、同 session 的较早 DAG revision 取持久化记录；这是跨 revision 复用，不是跨会话共享商品缓存。预算、成色、预算口径等影响源查询的输入进入搜索/详情工具版本指纹；比较节点 `reusable=False`，当前完整需求参与其版本计算。
+`previous_execution` reads persisted records from an earlier DAG revision of the same owner and session; this is cross-revision reuse, not a cross-session product cache. Inputs that affect source queries — budget, condition, budget basis — enter the search/detail tool version fingerprint; the compare step is `reusable=False` and its version includes the full current request.
 
-`before_step` 只检查运行仍有效，不预留工具费额；命中不执行工具包装器。`on_result` 在下一层前完成：复用搜索时恢复合法候选范围，复用详情时复制到新 run 并重建证据引用，保留原采集/到期时间。比较因此读取新 run 的证据，而非引用旧报告。
+`before_step` only checks that the run is still valid and reserves no tool budget; a cache hit skips the tool wrapper. `on_result` completes before the next layer: reusing a search restores the allowed candidate range, reusing a detail copies it into the new run and rebuilds evidence references while keeping the original collected/expiry times. Compare therefore reads the new run's evidence instead of referencing the old report.
 
-## 4. 预算和停止不是提示词承诺
+## 4. Budgets and stopping are not prompt promises
 
-`Repository.reserve` 在事务内校验运行状态、claim token 与当前 revision，再条件更新计数；并发分支共享同一账本。`Pipeline.tool` 每次实际尝试先预留，允许的短暂读取错误最多重试一次，重试同样计数。比较是本地计算，不计外部工具尝试。
+`Repository.reserve` checks run status, claim token, and current revision inside a transaction, then conditionally updates counters; concurrent branches share the same ledger. `Pipeline.tool` reserves before every actual attempt; allowed transient read errors are retried at most once, and retries count too. Compare is local computation and does not count as an external tool attempt.
 
-`Settings` 默认 3 次复核、2 次重规划、12 次工具尝试（参考要求是 8）、4 次模型请求、3 并发、15 秒单工具与 120 秒活动总时限。Planner、Reviewer、回答审核共用模型预算；重规划还检查后续所需额度，因此这些是上限，不是保证执行轮数。
+`Settings` defaults: 3 review rounds, 2 replans, 12 tool attempts (the reference asked for 8), 4 model requests, concurrency 3, 15 seconds per tool, and a 120-second total active deadline. Planner, Reviewer, and answer audit share the model budget; replanning also checks the budget needed later, so these are upper bounds, not guaranteed rounds.
 
-Reviewer 的建议必须通过程序检查；无进展、重复失败、预算耗尽会停止。live 终止决定后不再追加 LLM 审核，仍保留规则核验。授权失败/澄清可等待用户；补充后提交新 revision 和新 run，预算独立，尚不能同一 run 原地续跑。
+Reviewer suggestions must pass programmatic checks; no progress, repeated failure, or budget exhaustion stops the run. After a live stop decision no further LLM audit is appended, while rule verification is still kept. Authorization failure/clarification may wait for the user; follow-up details are submitted as a new revision and new run with an independent budget — resuming the same run in place is not yet possible.
 
-`record_execution/save_evidence/finish` 等关键写入在事务中再检查有效执行权，防止取消或新 revision 后的迟到写入。已经到达平台的请求不保证撤回；worker 重启也不等于自动恢复旧任务。
+Critical writes such as `record_execution/save_evidence/finish` re-check valid execution ownership in a transaction, preventing late writes after cancellation or a new revision. Requests already on the wire to a platform are not guaranteed to be withdrawn; a worker restart is also not the same as automatic recovery of old tasks.
 
-## 5. 证据先于推荐
+## 5. Evidence comes before recommendation
 
-`Pipeline.details` 保存 `Evidence`，包括作用域、来源实体、事实快照、采集/到期时间、工具 ID 和字段引用。`verification.py` 用 Decimal 与明确价格口径比较，输出 `passed/failed/unknown`；未知费用不是零，标题不是规格证明，推荐只能来自全部硬条件通过的候选。
+`Pipeline.details` saves `Evidence`: scope, source entity, fact snapshot, collected/expiry times, tool ID, and field references. `verification.py` compares with Decimals and explicit price bases, producing `passed/failed/unknown`; an unknown fee is not zero, a title is not proof of specs, and recommendations only come from candidates passing every hard constraint.
 
-`evidence_store.py` 是已读取证据的作用域视图，不负责数据库或网络。普通观察默认最多 6 条、24,000 字符，回答审核最多 18 条且仍受字符预算约束；这是字符而非 token 预算。非关键文本可裁剪，金额、ID、链接等事实不能截断，容纳不下就整条省略并写明原因。
+`evidence_store.py` is a scoped view over evidence already read — it owns no database or network. Ordinary observations default to at most 6 items and 24,000 characters; answer audit to at most 18 items, still within the character budget. These are character budgets, not token budgets. Non-critical text may be trimmed; facts like amounts, IDs, and links may never be truncated — an item that does not fit is omitted entirely with a stated reason.
 
-`audit_answer` 先规则校验，再可选 LLM 审核，最后再次规则校验，防止审核期间过期或报告改变。回执区分 `llm_and_rules` 与 `rules_fallback`；模型明确否定、引用不匹配不能靠回退洗成通过。允许的模型不可用、预算等情况才回退；取消和程序错误不伪装成审核成功。审核只约束结构化事实，不替任意自由文案或商家声称背书。
+`audit_answer` runs rule checks, then optional LLM audit, then rule checks again to catch expiry or report changes during the audit. Receipts distinguish `llm_and_rules` from `rules_fallback`; an explicit model rejection or reference mismatch cannot be laundered into a pass by falling back. Only allowed cases such as model unavailability or budget exhaustion fall back; cancellations and program errors are not disguised as audit success. Audit only constrains structured facts and does not vouch for arbitrary free text or seller claims.
 
-XHS 体验在独立主观区展示，标为不可信外部内容，不能变成价格、规格或硬条件通过依据；授权与真实联调状态也独立于商品源。
+XHS experiences are shown in a separate subjective section marked as untrusted external content and can never become evidence for prices, specs, or hard-constraint passes; their authorization and live-integration status are independent of product sources.
 
-## 6. 长期偏好不是自动用户画像
+## 6. Long-term preferences are not automatic user profiling
 
-`preferences.py` 按 `(owner_id, category)` 保存枚举软偏好；owner 来自服务端，公开品类仅 laptop。API 为 `GET/PUT/DELETE /api/v1/preferences/laptop`，PUT 必须有 `confirmed:true` 和 `expected_revision`；DELETE 用查询参数 `expected_revision`，无请求体。
+`preferences.py` stores enum soft preferences keyed by `(owner_id, category)`; owner comes from the server, and the only public category is laptop. API: `GET/PUT/DELETE /api/v1/preferences/laptop`; PUT requires `confirmed:true` and `expected_revision`; DELETE takes the query parameter `expected_revision` with no body.
 
-更新用 revision 条件写，冲突返回 409；删除清空内容并递增版本，保留墓碑，防止旧版本回写恢复。删除不是磁盘/备份安全擦除。默认独立 SQLite，`WP_MEMORY_DATABASE_URL` 可显式选择 MySQL；后者未做真实实例联调，不迁移业务库或检查点。
+Updates are revision-conditional writes; conflicts return 409; deletion clears the content and bumps the version, keeping a tombstone so old writes cannot resurrect it. Deletion is not a secure disk/backup erase. Default is separate SQLite; `WP_MEMORY_DATABASE_URL` can explicitly select MySQL, which has not been tested against a real instance and does not migrate the business database or checkpoints.
 
-`frontend/src/PreferencesPanel.tsx` 只在明确确认后保存，只有点击应用才修改本次软偏好；`App.tsx` 不因此改动预算、市场、币种等硬条件。冲突刷新已保存状态但不自动重试写入。跨会话持久化不意味着多用户登录已实现。
+`frontend/src/PreferencesPanel.tsx` only saves after explicit confirmation, and only clicking apply changes this session's soft preferences; `App.tsx` therefore does not change hard constraints like budget, market, or currency. A conflict refreshes saved state but does not auto-retry the write. Cross-session persistence does not mean multi-user login is implemented.
 
-## 7. 如何核对而不夸大
+## 7. How to verify without exaggerating
 
-- `frontend/src/ExecutionPanel.tsx` 从 `/api/v1/runs/{id}/execution` 展示真实持久化轮次、Ref、状态、复用原因及独立 audit 回执；历史空记录不补造计划。
-- `backend/tests/test_dag_pipeline.py` 的 fixture 用例首次 7 次工具尝试，修改最低 RAM 后为 0；搜索/详情复用而比较重算。8 个模板节点不等于 8 次外部调用，7→0 也不等于模型费用下降或线上性能结论。
-- 结合 `backend/tests/test_dag.py`、`test_dag_security_integration.py`、`test_evidence_store.py`、`test_preferences.py` 阅读离线断言，执行结果查 `docs/testing.md`；本次文档编写没有调用真实模型/API。
-- 完整自然语言多轮、同一 run 恢复、多用户认证仍未交付；eBay/JD/XHS 受权限阻塞，真实 Shop 仅 US/USD。旧引擎真实回执不能证明新版 DAG 完整验收通过。
+- `frontend/src/ExecutionPanel.tsx` shows real persisted rounds, Refs, statuses, reuse reasons, and the separate audit receipt from `/api/v1/runs/{id}/execution`; empty historical records do not get fabricated plans.
+- The fixture case in `backend/tests/test_dag_pipeline.py` uses 7 tool attempts the first time and 0 after changing the minimum RAM; search/detail are reused while compare recomputes. 8 template nodes are not 8 external calls, and 7→0 is not a claim of lower model cost or online performance.
+- Read the offline assertions in `backend/tests/test_dag.py`, `test_dag_security_integration.py`, `test_evidence_store.py`, and `test_preferences.py`, and check `docs/testing.md` for execution results; writing this document made no real model/API calls.
+- Full natural-language multi-turn chat, same-run resume, and multi-user authentication are still not delivered; eBay/JD/XHS are blocked on permissions, and the live Shop source is US/USD only. The old engine's live receipts cannot prove full acceptance of the new DAG.
 
-本轮真实模型生成 8 节点 Ref 计划（`origin=model`），部分详情失败使比较节点依赖失败；报告仍可对已落库的 3 条真实证据作确定性比较，结果均为 `unknown`。模型 Reviewer 返回 `stop`，不推荐，也不再请求 LLM 回答审核。规则回执虽为 `valid`，方法仍是 `rules_fallback/model_not_requested`；业务 run 为 `partial`，严格验收因 `answer_audit` 未通过而为 `failed`。三种状态分别描述业务结果、规则校验和验收覆盖，不能合并成“全通过”。
+In this round the live model produced an 8-node Ref plan (`origin=model`); some detail failures made the compare node dependency_failed. The report still ran deterministic comparison over the 3 real persisted evidence items, all `unknown`. The model Reviewer returned `stop`, no recommendation, and no further LLM answer audit was requested. The rule receipt is `valid` but the method is still `rules_fallback/model_not_requested`; the business run is `partial`, and strict acceptance is `failed` because `answer_audit` did not pass. The three statuses describe business results, rule verification, and acceptance coverage respectively and cannot be merged into "all passed".

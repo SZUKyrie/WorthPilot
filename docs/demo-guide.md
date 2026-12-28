@@ -1,51 +1,51 @@
-# 可复现演示脚本
+# Reproducible demo script
 
-所有步骤默认使用 **虚构商品 + scripted 规则**。这是真实运行应用和工具，不是对外部平台的真实联调。
+All steps use **synthetic products + scripted rules** by default. This is the real app and tools running; it is not a live integration with external platforms.
 
-## 1. 正常选购
+## 1. Normal shopping
 
-1. 按 README 启动 API、worker、前端；打开 `http://127.0.0.1:5173`。
-2. 确认顶部显示 demo 与 scripted；点击「填入演示需求」。用户明确看到美国市场 / USD、标价 1000、全新、16 GB / 512 GB。
-3. 提交，观察 queued → running → partial。默认报告为 partial 是因为有一条未知配置，并不意味着工具未执行。
-4. 主要候选 Aurora 16、Pine 32；Aurora 8 内存／存储不足，Orbit 为二手，Summit 超预算，Mist 证据不足。
-5. 点击证据，核对 synthetic、商品／变体 ID、实际读取时间、字段来源。demo 不提供真实商品跳转。
+1. Start the API, worker, and frontend per the README; open `http://127.0.0.1:5173`.
+2. Confirm the top bar shows demo and scripted; click "Try a demo request". The user explicitly sees US market / USD, list price 1000, new, 16 GB / 512 GB.
+3. Submit and watch queued → running → partial. The default report is partial because one config field is unknown, not because tools did not run.
+4. Main candidates are Aurora 16 and Pine 32; Aurora 8 has insufficient RAM/storage, Orbit is used, Summit is over budget, Mist has insufficient evidence.
+5. Click an evidence item to check synthetic, item/variant IDs, actual read time, and field source. demo does not provide links to real products.
 
-可检查指标：默认正常任务 1 次搜索 + 6 次详情 = 7 次工具尝试，0 次实际模型调用，6 条证据。这是该 fixture 场景的执行数量，不是效率提升指标。
+Checkable metric: the default normal task makes 1 search + 6 details = 7 tool attempts, 0 actual model calls, and 6 evidence items. These are execution counts for this fixture scenario, not an efficiency-improvement metric.
 
-## 2. 修改条件
+## 2. Change a condition
 
-将内存改为 32 GB，保留其他条件，提交新版本。主要候选只剩 Pine 32。历史 v1 报告仍可查看；当前报告绑定 v2。
+Change RAM to 32 GB, keep the other conditions, and submit a new revision. Only Pine 32 remains as a main candidate. The historical v1 report is still viewable; the current report is bound to v2.
 
-**M1 完整重跑 4 步，重新采集 6 条证据，产生新的 7 次工具尝试预算消耗。没有声称局部重规划或缓存命中。** 原文 M2「只补查受影响步骤」留待后续实现。
+**M1 reruns the full 4 steps, re-collects 6 evidence items, and spends a new budget of 7 tool attempts. No partial replanning or cache hit is claimed.** The original M2 "only re-fetch affected steps" is left for later.
 
-## 3. 证据不足和无合格候选
+## 3. Insufficient evidence and no qualified candidates
 
-- 使用示例需求，把预算口径改为「全部费用」。Aurora 税未知、Pine 运费及税未知，不能宣称符合到手总预算；主要候选为空。
-- 或把标价预算改为 400，所有已知报价都超预算。程序显示没有推荐，不自行提高预算、接受二手或删硬条件。
-- 不选市场／币种时表单提示澄清；API 接受缺关键项的结构化需求会保存 `waiting_for_input`，不启动工具。补充后提交新版本，不冒充原暂停点恢复。
+- With the demo request, switch the budget basis to "Total cost". Aurora tax is unknown, Pine shipping and tax are unknown, so neither can be claimed to fit the landed-total budget; there are no main candidates.
+- Or set the list-price budget to 400; every known quote is over budget. The program shows no recommendation and does not raise the budget, accept used items, or drop hard constraints on its own.
+- With no market/currency selected the form prompts for clarification; an API structured request missing a key field is saved as `waiting_for_input` and starts no tools. After supplying it, a new revision is submitted — this is not pretending to resume from the original pause point.
 
-## 4. 来源失败与部分结果
+## 4. Source failure and partial results
 
-停止 API 和 worker，在两者相同配置中设置 `WP_DEMO_SCENARIO=source_failure`，重启后新建会话。页面明确显示故障注入场景。搜索尝试两次后失败，下游没有伪装成功，比较和报告不生成。
+Stop the API and worker, set `WP_DEMO_SCENARIO=source_failure` in the same config for both, restart, and create a new session. The page clearly shows the fault-injection scenario. Search is attempted twice and fails; downstream does not fake success, and no comparison or report is produced.
 
-改为 `partial`：Pine 详情失败并有限重试，其他 5 条证据形成带来源错误说明的部分报告。改为 `empty`：真实执行空目录结果的处理，报告无候选，不制造商品。改为 `stale`：证据采集时间回拨两小时，freshness 为 unknown，不能进入推荐。
+Switch to `partial`: the Pine detail fails with bounded retries, and the other 5 evidence items form a partial report with a source-error explanation. Switch to `empty`: real execution handles an empty catalog result, reports no candidates, and fabricates no products. Switch to `stale`: evidence collection time is moved back two hours, freshness is unknown, and it cannot enter recommendations.
 
-故障注入只作用于 demo。live 失败不读取 fixture。缺少真实凭证时可用 `WP_DATA_MODE=live` 或 `WP_MODEL_MODE=live` 演示配置阻塞，但不启用调用许可；提交后 blocked，不会自动回到演示模式。
+Fault injection applies to demo only. live failures do not read fixtures. Without real credentials you can use `WP_DATA_MODE=live` or `WP_MODEL_MODE=live` to demo configuration blocking, without enabling call permission; submission results in blocked and does not automatically fall back to demo mode.
 
-## 5. 取消与中断
+## 5. Cancel and interrupt
 
-取消：先只启动 API／前端，不启动 worker；提交得到 queued，点击「取消此运行」。再启动 worker，已取消任务不能被领取。运行中取消也会阻止后续工具和报告发布，但 M1 不保证撤销已经发出的只读请求。
+Cancel: start only the API/frontend, not the worker; submit and get queued, then click "Cancel run". Start the worker afterwards; a cancelled task cannot be claimed. Cancelling while running also blocks further tools and report publishing, but M1 does not guarantee withdrawing read-only requests already sent.
 
-恢复边界：关闭浏览器不会取消任务，worker 继续运行。重新打开页面并选历史会话可读取持久化报告。
+Resume boundary: closing the browser does not cancel the task; the worker keeps running. Reopen the page and select the historical session to read the persisted report.
 
-如果 worker 在 running 时意外中断，下一次启动会在取得独占锁后立即把该任务重新排队，并从检查点续跑（已完成的步骤不重跑、不重置预算）；同一任务自动续跑最多 3 次，仍反复中断则标记 `failed`（`worker_interrupted`），要求显式提交新版本。正常 fixture 很快，不一定能手工可靠制造中断；对应行为在仓储与 worker 集成测试中独立验证。
+If the worker is interrupted while a task is running, the next start re-queues that task immediately after acquiring the exclusive lock and resumes from the checkpoint (completed steps are not rerun and the budget is not reset); the same task auto-resumes at most 3 times, and if it keeps getting interrupted it is marked `failed` (`worker_interrupted`), requiring an explicit new revision. Normal fixtures finish quickly, so interrupts may not be reliably reproducible by hand; the behavior is verified independently in repository and worker integration tests.
 
-## 6. 可选真实连接验证（本次未执行）
+## 6. Optional live connection verification (not run this time)
 
-只有在用户完成服务端配置、授权与可能付费调用确认后，才可显式执行：
+Only after the user has completed server-side configuration, authorization, and possibly paid-call confirmation can this be explicitly run:
 
 ```bash
 WP_RUN_LIVE_TESTS=1 backend/.venv/bin/pytest -q backend/tests/test_live.py
 ```
 
-默认这两个测试 skipped。配置门槛不满足时仍 skipped / blocked，不得记录成通过。模型 smoke test 用 demo 证据，测试模型连通性不代表商品是真实的；eBay smoke test 必须实际完成搜索和一条详情。记录所用环境、模型名、时间、真实失败原因与可能成本，但不要记录 token。
+By default these two tests are skipped. When configuration gates are not satisfied they stay skipped / blocked and must not be recorded as passed. The model smoke test uses demo evidence; model connectivity does not mean the products are real; the eBay smoke test must actually complete a search and one detail. Record the environment, model name, time, real failure reason, and possible cost, but never token values.

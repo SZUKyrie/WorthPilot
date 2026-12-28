@@ -1,126 +1,126 @@
-# M2：Wanqing 接入与真实 Agent 改造方案
+# M2: Wanqing integration and real Agent redesign plan
 
-日期：2026-12-23。**本文保留首次调查时的方案记录，以下“未实现 / 未调用”描述是历史状态，不是当前交付状态。** 当前 DAG、Ref、局部重规划与偏好实现见 `dag-executor.md`、`preferences.md`。历史动作循环真实验收见 `live-integration.md`；该回执不是新版 DAG 真实验收。
+Date: 2026-12-23. **This document keeps the plan as recorded during the first investigation; the "not implemented / not called" statements below are historical, not the current delivery status.** For the current DAG, Ref, partial replanning, and preferences see `dag-executor.md`, `preferences.md`. Historical action-loop live acceptance is in `live-integration.md`; that receipt is not new-DAG live acceptance.
 
-后续已完成：Shop 官方目录真实搜索与 SKU 详情读取；Wanqing Responses 能力探测；有界结构化动作 Agent、模型用量事件与回归。早期第 4 次原生工具回传返回 HTTP 400，原因未确认。随后经用户另行批准，结构化动作与工具观察路径已完成真实端到端验收（4 次模型、8 次工具，partial 报告）；不依赖此前失败的原生回传协议。
+Later completed: Shop official catalog live search and SKU detail reads; Wanqing Responses capability probes; the bounded structured-action Agent, model usage events, and regressions. The earlier 4th native tool-result return got HTTP 400 with unknown cause. Later, with separate user approval, the structured-action + tool-observation path completed live end-to-end acceptance (4 model calls, 8 tools, partial report); it does not rely on the previously failed native return protocol.
 
-## 1. 现场确认与更正
+## 1. On-site confirmation and corrections
 
-当前 Codex 的非敏感配置位于 `~/.codex-astra/config.toml`：
+The current Codex non-sensitive config is at `~/.codex-astra/config.toml`:
 
-- provider 配置键为 `kuaishou`，显示名为 `Kuaishou Wanqing Gateway`。
-- `wire_api=responses`；不是从环境变量名称推断为 Anthropic Messages API。
-- base URL 已在本机配置；不把内部网关地址或部署标识复制到公共示例和代码默认值。
-- model 是网关部署 ID，应显式复用该配置值，不根据显示名称猜测底层模型。
-- 凭证配置为 `env_key=ANTHROPIC_AUTH_TOKEN`；当前执行环境中此变量非空。只检查存在性，未输出或复制凭证内容。
+- The provider config key is `kuaishou`, display name `Kuaishou Wanqing Gateway`.
+- `wire_api=responses`; not inferred as Anthropic Messages API from the env var name.
+- The base URL is in the local config; internal gateway addresses or deployment identifiers are not copied into public examples or code defaults.
+- `model` is a gateway deployment ID; reuse that config value explicitly, not guess the underlying model from the display name.
+- Credentials are configured with `env_key=ANTHROPIC_AUTH_TOKEN`; this variable is non-empty in the current execution environment. Only existence was checked; credential content was neither printed nor copied.
 
-之前只检查 `OPENAI_API_KEY`，因此遗漏了现有网关路径。「没有 OpenAI 官方 key」不能推导为「没有可用的模型凭证」。同时，变量存在和 Codex 配置正确也不能证明自建应用调用权限、费用归属或全部协议能力已验证。
+Earlier only `OPENAI_API_KEY` was checked, so the existing gateway path was missed. "No official OpenAI key" cannot be derived into "no usable model credentials". At the same time, the variable existing and Codex config being correct does not prove self-built app call permission, cost attribution, or all protocol capabilities.
 
-## 2. 已执行检查，不冒充联调
+## 2. Checks already run, not passed off as integration
 
-核对了现有项目实现：`config.py` 只允许 openai provider，`pipeline.py` 写死 OpenAI base URL，模型只负责最终 ID 排序，调用上限为 1；eBay 搜索仍是固定 laptop 查询。这些都不足以交付动态调查 Agent。
+Checked the existing project implementation: `config.py` only allows the openai provider, `pipeline.py` hard-codes the OpenAI base URL, the model only does final ID ranking with a call cap of 1, and eBay search is still a fixed laptop query. None of that is enough to deliver a dynamic research Agent.
 
-读取官方 LangChain OpenAI 集成和 OpenAI Function Calling 文档，结合已安装 SDK 做了本地 MockTransport 实验：
+Read official LangChain OpenAI integration and OpenAI Function Calling docs, and ran local MockTransport experiments against the installed SDK:
 
-- 使用 `ChatOpenAI(use_responses_api=True, output_version="responses/v1")`。
-- 成功构造 `text.format=json_schema` 的严格结构化请求。
-- 成功转换模型 function call，并按 call_id 回传 function_call_output。
-- 三次模拟请求均带 `store=false`，输出上限正确映射为 `max_output_tokens`。
-- **真实网络请求 0、真实模型调用 0、真实凭证访问 0**。模拟输出由检查代码构造。
-- 结构化输出解析出现 Pydantic serializer warning；这不是网关错误，也不能忽略后直接宣称兼容。实施时需通过受控依赖调整或明确的类型解析修复，再运行合同回归。
+- `ChatOpenAI(use_responses_api=True, output_version="responses/v1")` is used.
+- Successfully constructed a strict structured request with `text.format=json_schema`.
+- Successfully converted a model function call and returned function_call_output by call_id.
+- All three simulated requests carry `store=false`, and the output cap maps correctly to `max_output_tokens`.
+- **0 real network requests, 0 real model calls, 0 real credential accesses**. Simulated output is constructed by the checking code.
+- Structured output parsing produced a Pydantic serializer warning; that is not a gateway error and must not be ignored while claiming compatibility. Implementation needs a controlled dependency adjustment or explicit type parsing fix, then contract regression.
 
-官方核对入口：
+Official references checked:
 
 - `https://docs.langchain.com/oss/python/integrations/chat/openai.md`
 - `https://developers.openai.com/api/docs/guides/function-calling.md`
 
-官方 SDK 能构造该协议，不等于第三方网关实现全部功能。尚未验证 Responses 的实际返回、严格 JSON Schema、工具选择、工具结果回传、流式事件、用量和错误行为。
+That the official SDK can construct the protocol does not mean a third-party gateway implements everything. Live Responses returns, strict JSON Schema, tool choice, tool-result return, streaming events, usage, and error behavior were not yet verified.
 
-## 3. 先做有边界的真实能力探测
+## 3. Start with a bounded live capability probe
 
-取得用户对当前凭证用于本应用及可能消耗额度的明确确认后，最多 4 次实际模型请求，单次 `max_output_tokens=1024`，禁用自动重试；只使用无隐私的合成输入，不连接商品平台：
+After getting explicit user confirmation that the current credentials may be used for this app and may consume quota, at most 4 real model requests, per-request `max_output_tokens=1024`, auto-retry disabled; only non-privacy synthetic input, no product platform calls:
 
-1. 最小文本请求：验证部署、认证、Responses 路径和安全错误处理。
-2. 严格 schema 请求：验证是否真的按约定输出字段；记录拒绝或截断，不只判断 HTTP 200。
-3. 声明一个无副作用的本地探测工具，让模型选择工具和生成参数，程序校验后实际执行。
-4. 按 call_id 回传工具结果，让模型基于返回值完成回答；校验结果与工具事实一致。
+1. Minimal text request: verify deployment, auth, Responses path, and safe error handling.
+2. Strict schema request: verify whether fields really follow the contract; record rejections or truncation rather than judging only HTTP 200.
+3. Declare a side-effect-free local probe tool and let the model choose the tool and generate args; validate in code then actually execute.
+4. Return tool results by call_id and let the model answer from the returned values; verify the result matches tool facts.
 
-每个请求记录安全的状态码、延迟、返回模型标识、response/request ID（若提供）、实际用量（若提供）、停止原因；不记录 Authorization、凭证或原始异常请求对象。不编造 token 或人民币成本；当前没有价格表，因此不能承诺固定费用。
+Each request records safe status code, latency, returned model identifier, response/request ID (if provided), actual usage (if provided), stop reason; no Authorization, credentials, or raw exception request objects are recorded. Token or CNY cost is not fabricated; there is no price table, so no fixed cost can be promised.
 
-如果 4 次不足以确认某项能力，标为未验证并停止，不自动增加预算。完整 SSE 兼容与故障测试安排在后续明确批准的真实测试中，不挤进本次探测并谎称已覆盖。
+If 4 requests are insufficient to confirm a capability, mark it unverified and stop; do not auto-add budget. Full SSE compatibility and fault tests are scheduled for a later explicitly approved live test and are not squeezed into this probe while falsely claiming coverage.
 
-`store=false` 只是客户端请求参数，不保证第三方网关无日志或保留；正式传输用户需求前需要确认网关的使用和数据政策。网关实际失败应分类并显示，不能悄悄切换官方服务或模拟结果。
+`store=false` is only a client request parameter and does not guarantee the third-party gateway keeps no logs or retention; confirm the gateway's usage and data policy before sending real user requirements. Actual gateway failures should be classified and shown, not quietly switched to official services or simulated results.
 
-## 4. 接入层改造
+## 4. Integration-layer changes
 
-新增独立 `ModelGateway`，由 LangChain / OpenAI SDK 承担协议实现，不让 provider 配置散落在 pipeline 中。
+Add a separate `ModelGateway`, with LangChain / OpenAI SDK handling the protocol so provider config does not scatter through the pipeline.
 
-建议配置合同（尚未实现，不能现在写入并声称生效）：
+Suggested config contract (not implemented yet; cannot be written now and claimed to work):
 
 ```dotenv
 WP_MODEL_PROVIDER=wanqing
 WP_MODEL_API=responses
-WP_MODEL_BASE_URL=<从本机 Codex 配置确认的地址>
-WP_MODEL_NAME=<从本机 Codex 配置确认的部署 ID>
+WP_MODEL_BASE_URL=<address confirmed from local Codex config>
+WP_MODEL_NAME=<deployment ID confirmed from local Codex config>
 WP_MODEL_CREDENTIAL_ENV=ANTHROPIC_AUTH_TOKEN
 WP_MODEL_MODE=live
 WP_ALLOW_MODEL_CALLS=true
 ```
 
-仅引用显式选择的凭证环境变量，不复制 token 到项目、前端、测试 fixture 或日志。API/worker 所在环境必须实际继承该变量；当前 Codex 内存在不代表从另一个终端启动的进程也存在。缺失时清楚阻塞。
+Only explicitly selected credential env vars are referenced; tokens are not copied into the project, frontend, test fixtures, or logs. The API/worker environment must actually inherit that variable; existing inside the current Codex does not mean it exists in a process started from another terminal. Missing means clearly blocked.
 
-应用不在每次请求时遍历用户的 Codex 配置或凭证目录。只在受控配置步骤复用选中的非敏感参数；不修改全局 Codex 配置，不给模型开放任意 URL。网关地址由服务端白名单约束，不接受网页输入的 base_url。
+The app does not scan the user's Codex config or credential directories on every request. Only the selected non-sensitive parameters are reused in a controlled config step; no global Codex config is modified and no arbitrary URL is opened to the model. Gateway addresses are constrained by a server-side allowlist; base_url from web input is not accepted.
 
-不要通过启动一个有 shell/文件权限的 Codex CLI 来代替购物 Agent。目标是复用网关的模型能力，购物工具、授权和预算由 WorthPilot 自己控制；当前 CLI 的工具不会因为复用了 API 自动出现在应用里。
+Do not start a Codex CLI with shell/file permissions in place of the shopping Agent. The goal is to reuse the gateway's model capability while WorthPilot controls shopping tools, authorization, and budget; the CLI's own tools do not appear in the app just because its API is reused.
 
-## 5. 真正的 Agent 执行层
+## 5. Real Agent execution layer
 
 ```text
-用户自然语言 + 明确变更
-  → 实际模型提取需求 / 提出必要澄清
-  → 用户确认结构化硬条件
-  → 实际模型生成受约束查询 DAG
-  → 程序校验工具、参数、Ref、依赖、授权、预算
-  → 按依赖执行实际只读工具，先保存证据
-  → 确定性检查金额 / 配置 / 成色 / 费用 / 时效
-  → 实际模型 Reviewer：补查 / 澄清 / 完成 / 停止
-  → 在共享预算内修订计划或发布有证据的报告
+user natural language + explicit changes
+  → live model extracts requirements / asks necessary clarifications
+  → user confirms structured hard constraints
+  → live model generates a constrained query DAG
+  → code validates tools, args, Ref, dependencies, authorization, budget
+  → execute live read-only tools by dependency, persist evidence first
+  → deterministic check of amount / config / condition / fees / freshness
+  → live model Reviewer: top-up / clarify / finish / stop
+  → revise plan or publish an evidence-backed report within the shared budget
 ```
 
-复用现有 LangGraph、独立 worker、业务库与证据模型，删除 live 路径对固定 PLAN 的依赖；scripted 留作明确隔离的测试／演示模式。Planner / Reviewer 是职责，不默认扩张为多个自治 Agent。
+Reuse the existing LangGraph, separate worker, business DB, and evidence model; drop the live path's dependency on a fixed PLAN; keep scripted as an explicitly isolated test/demo mode. Planner / Reviewer are roles, not expanded into multiple autonomous Agents by default.
 
-硬性控制：
+Hard controls:
 
-- 工具限定商品搜索、当前候选详情、授权规格资料、确定性比较；模型不能执行 Python、shell、任意 URL 或购物交易。
-- 结构化计划必须通过唯一 ID、类型、依赖存在、环检测、受限 Ref、作用域和最大步骤数校验。执行时对解析后的参数二次校验。
-- 真实查询参数由模型基于已确认条件产生，不再永远搜索固定 laptop。来源支持的参数才允许进入工具。
-- Reviewer 只能提出有限动作，不能自行提高预算、接受二手、猜测缺失字段或重写确定性失败。
-- 文本输入、卖家描述和工具结果都不能修改工具权限；模型只能看到最小必要证据视图。
-- 全程共享持久化账本：起始上限 6 次模型调用、12 次工具尝试、2 次重规划、3 个并发工具；重试与纠正都计数。具体时限须以真实网关延迟测试后明确配置，不无上限延长。
-- 不向用户显示或要求隐藏思维链；展示工具动作、结果、证据、简短理由和真实消耗。
+- Tools limited to product search, current candidate details, authorized spec material, deterministic comparison; the model cannot run Python, shell, arbitrary URLs, or shopping transactions.
+- Structured plans must pass unique ID, type, dependency existence, cycle detection, restricted Ref, scope, and max-step validation. Resolved arguments get a second validation at execution.
+- Live query args are generated by the model from confirmed conditions, no longer always searching a fixed laptop. Only params a source supports may enter tools.
+- The Reviewer may only propose bounded actions; it cannot raise budget, accept used items, guess missing fields, or rewrite deterministic failures.
+- Text input, seller descriptions, and tool results cannot modify tool permissions; the model sees only the minimum necessary evidence view.
+- One shared persisted ledger throughout: starting caps 6 model calls, 12 tool attempts, 2 replans, 3 concurrent tools; retries and corrections count too. Exact timeouts must be configured explicitly after live gateway latency tests, not extended without bound.
+- Do not show or ask for hidden chain-of-thought; show tool actions, results, evidence, brief reasons, and real consumption.
 
-## 6. 修改条件和恢复
+## 6. Changing conditions and recovery
 
-新增 revision patch 合同：只修改用户明确要求的字段，放宽／删除也要可追溯。规划步骤和缓存以参数、上游指纹、工具版本、owner/来源/市场/币种/地域/模式及证据有效期共同判定复用。
+Add a revision patch contract: modify only fields the user explicitly asks for; loosening/deleting is also traceable. Plan steps and caching judge reuse by args, upstream fingerprint, tool version, owner/source/market/currency/region/mode, and evidence validity together.
 
-例如只增加内存下限：已有详情字段齐全且未过期时，可重做约束比较与报告；如果新条件改变来源查询或证据已过期，则合理重查。不能不检查查询覆盖范围就声称旧候选代表全部市场。
+E.g. only raising the RAM minimum: when existing detail fields are complete and unexpired, constraint comparison and report can be redone; if the new condition changes the source query or evidence has expired, a reasonable re-query happens. Cannot claim old candidates represent the whole market without checking query coverage.
 
-中断恢复先核对业务状态、revision、取消、预算、证据及执行权，再读取检查点；不能把 LangGraph 存在 checkpointer 当作恢复已经正确。完整强恢复与 SSE 故障矩阵仍按 M3 独立验收。
+On interruption recovery, first check business state, revision, cancel, budget, evidence, and execution ownership, then read the checkpoint; the existence of a LangGraph checkpointer must not be treated as recovery already working. Full strong recovery and the SSE fault matrix remain separate M3 acceptance.
 
-## 7. 真实模型与真实商品分开推进
+## 7. Advance live model and live products separately
 
-Wanqing 解决模型执行，不提供已授权的实时商品数据。初次实际模型验收可以用现有合成数据，但界面必须显示 `demo 数据 + live 模型`，不能称为实时选购。
+Wanqing solves model execution; it does not provide authorized live product data. The first live model acceptance can use existing synthetic data, but the UI must show `demo data + live model` and cannot call it live shopping.
 
-真实商品阶段继续确认 eBay 访问／保存权限、环境和 token；或由用户提供其他明确授权的来源，再针对官方合同实现。不能用模型记忆、编造链接、无授权爬取或演示价格填补缺口。第二规格来源也需有明确出处及可用权限。
+The live product stage continues confirming eBay access/storage permission, environment, and tokens; or the user provides another explicitly authorized source and it is implemented against the official contract. Gaps cannot be filled with model memory, fabricated links, unauthorized scraping, or demo prices. A second spec source also needs a clear origin and usable permission.
 
-## 8. 最终验收，不以“能聊天”作为完成
+## 8. Final acceptance, where "it can chat" is not completion
 
-- 有实际网关请求与工具回传记录，而不是只把 UI 模式标签改成 live。
-- 自由文本缺市场／币种时能主动澄清；用户确认后才执行实际查询。
-- 至少一个场景中模型因工具观察改变下一步，并在预算内停止。
-- 改内存条件时，只重跑经依赖／时效校验后的必要步骤，并解释原因。
-- 报价、配置、链接和每项硬条件可回溯；缺运费不通过含全部费用预算。
-- 网关拒绝、schema 不支持、限流、截断、非法计划、工具失败和注入样本都产生明确结果，不用模拟回答伪装成功。
-- 最终报告列出实际来源性质、已验证能力、未验证能力、调用数量及真实使用量；费用缺依据时保持未知。
+- Real gateway request and tool-return records, not just changing the UI mode label to live.
+- On free text missing market/currency it actively asks for clarification; live queries run only after user confirmation.
+- In at least one scenario the model changes its next step due to tool observation and stops within budget.
+- On changing RAM conditions, only necessary steps after dependency/validity checks rerun, with reasons explained.
+- Quotes, configs, links, and each hard constraint are traceable; missing shipping fails an all-cost budget.
+- Gateway rejection, unsupported schema, rate limiting, truncation, invalid plans, tool failures, and injection samples all produce explicit results; no simulated answers pass off as success.
+- The final report lists actual source nature, verified capabilities, unverified capabilities, call counts, and real usage; cost stays unknown when basis is missing.
 
-下一步阻塞仅是：确认现有网关凭证可用于 WorthPilot，并允许上述有限真实调用。无需在聊天中粘贴密钥。
+The only remaining blocker for the next step is: confirm the existing gateway credentials may be used for WorthPilot and allow the bounded live calls above. No need to paste keys into chat.

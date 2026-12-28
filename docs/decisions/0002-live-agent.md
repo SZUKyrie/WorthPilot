@@ -1,11 +1,11 @@
-# ADR 0002：真实目录与结构化动作 Agent
+# ADR 0002: live catalog and structured-action Agent
 
-状态：已实现；2026-12-23 完成真实模型 + Shop 商品数据端到端验收，4 次模型 / 8 次工具请求，报告为 partial。其他来源各自授权与验收状态独立。
+Status: implemented; on 2026-12-23 a real model + Shop product-data end-to-end acceptance run completed with 4 model / 8 tool requests and a partial report. Other sources' authorization and acceptance status is independent.
 
-原 M1 仅让模型排序 ID，不足以满足用户追加的真实调查 Agent 要求。保留 demo 作为显式离线回归模式，但本机启动配置改为 live 数据 + live Agent；缺凭证或收费授权时阻塞。
+The original M1 only let the model rank IDs, which was insufficient for the user's added requirement of a real research Agent. demo is kept as an explicit offline regression mode, but the local startup config switched to live data + live Agent; missing credentials or cost permission cause a block.
 
-选择 Shop 官方匿名只读 MCP 目录，使真实数据路径不依赖缺失的 eBay token。仅使用目录搜索和详情，不开放交易。MCP 传输使用 httpx JSON-RPC 和固定官方端点，不实现通用任意服务执行器。
+The Shop official anonymous read-only MCP catalog was chosen so the live data path does not depend on missing eBay tokens. Only catalog search and details are used; no trading. The MCP transport uses httpx JSON-RPC against the fixed official endpoint; no generic arbitrary-service executor.
 
-Wanqing 配置来自明确指定的当前 Codex 配置，凭证仍从其 env_key 引用。原生工具回传实际出现 HTTP 400，故选择已验证严格 JSON 能力上的“结构化动作 + 本地工具 + 新请求观察”路径。OpenAI SDK 保留流式 Responses 协议；LangGraph 负责持久化有界循环。没有把失效协议当作已修复。
+Wanqing configuration comes from the explicitly specified current Codex config, with credentials still referenced via its env_key. Native tool round-trip actually returned HTTP 400, so the chosen path was the verified "structured action + local tools + new request observation" pattern. The OpenAI SDK keeps the streaming Responses protocol; LangGraph owns the persisted bounded loop. The broken protocol is not presented as fixed.
 
-模型不能生成事实，事实由具体变体证据和确定性比较决定。上限 4 次模型调用、12 次工具尝试，不允许无限 ReAct 循环。失败时保留证据，但不 silently fallback。暂不实施并行 DAG、缓存复用或自动恢复，避免把本次增量宣称为整个 M2 已完成。
+The model cannot invent facts; facts come from specific-variant evidence and deterministic comparison. Caps: 4 model calls, 12 tool attempts; no unbounded ReAct loop. On failure evidence is kept, with no silent fallback. Parallel DAG, cache reuse, and automatic recovery are not implemented in this increment, so this change is not advertised as completing all of M2.

@@ -1,49 +1,49 @@
-# ADR 0003：默认 DAG 引擎与显式跨会话偏好
+# ADR 0003: default DAG engine and explicit cross-session preferences
 
-日期：2026-12-23。
+Date: 2026-12-23.
 
-状态：已实施并完成离线验证。新版 DAG 已实测一轮，但仅部分链路验证、严格验收未全通过；依据为 `.data/dag-live-acceptance/receipt.json`，具体数字见 `docs/testing.md`。真实 MySQL 未联调。ADR 0002 的 `action_loop` + Shop 历史真实回执不属于本次新引擎验收。
+Status: implemented with offline verification. The new DAG has had one live run, but only part of the chain was verified and strict acceptance did not fully pass; the basis is `.data/dag-live-acceptance/receipt.json`, with details in `docs/testing.md`. Real MySQL has not been tested. ADR 0002's `action_loop` + Shop historical live receipt is not part of this new-engine acceptance.
 
-## 背景
+## Background
 
-原始 `DEVELOPMENT_PROMPT.md` 要求动态 DAG、Ref、局部重规划、证据约束与预算控制；ADR 0002 的结构化动作循环打通了真实只读路径，但尚不能表达并行依赖和持久化分支复用。用户进一步提出 Ponder 五项参考：受控 DAG、Reviewer 与安全复用、有界循环/授权等待、证据审核、商品适配与跨会话偏好。
+The original `DEVELOPMENT_PROMPT.md` requires dynamic DAG, Ref, local replanning, evidence constraints, and budget control; ADR 0002's structured-action loop opened the real read-only path, but could not yet express parallel dependencies or persisted branch reuse. The user further raised Ponder's five reference areas: controlled DAG, Reviewer and safe reuse, bounded loop / authorization waiting, evidence audit, and commerce adapters with cross-session preferences.
 
-这里对齐用户描述的能力，不声称复制或核查外部项目源码。保留原始需求文档和历史决策，不将阶段性限制静默改写成一直具备的能力。
+This aligns with the capabilities the user described; it does not claim to copy or inspect an external project's source. The original request document and historical decisions are preserved, and stage limitations are not silently rewritten into capabilities we always had.
 
-## 决策
+## Decisions
 
-1. **新默认引擎为 `dag`，保留 `action_loop`。** `Settings.agent_engine` 默认 dag，run 持久化实际引擎；API/worker 引擎不一致时阻断，不把旧任务换引擎执行。旧数据保留旧引擎语义，不补造 DAG 记录。旧引擎 live 使用动作循环，scripted 保留固定流程。
+1. **The new default engine is `dag`; `action_loop` is kept.** `Settings.agent_engine` defaults to dag; runs persist their actual engine; an API/worker engine mismatch blocks instead of re-running old tasks on another engine. Old data keeps old-engine semantics; no fabricated DAG records are backfilled. In live the old engine uses the action loop; in scripted it keeps the fixed pipeline.
 
-2. **采用双层图，不搭建通用自治平台。** LangGraph 管理 `plan/execute/review/publish` 与检查点；专用 `DagExecutor` 处理只读工具白名单、计划校验、受限 JSON Ref、拓扑分层并发与失败传播。模型不能增加工具权限或额度。非法/不完整计划可显式退到安全模板，模板不算模型规划成功；数据模式不随失败偷偷切换。
+2. **Two-layer graph, not a general autonomous platform.** LangGraph owns `plan/execute/review/publish` and checkpoints; the dedicated `DagExecutor` handles the read-only tool allowlist, plan validation, bounded JSON Ref, layered topological concurrency, and failure propagation. The model cannot add tool permissions or budget. Invalid/incomplete plans may explicitly fall back to a safe template; the template is not called a model planning success, and data mode never silently switches on failure.
 
-3. **复用采用保守依赖闭包。** 仅成功、只读、允许缓存、未过期的步骤可复用，并核对 owner/session/市场/币种/模式/来源/授权作用域、步骤定义、参数、工具版本、TTL 和依赖指纹。所有直接依赖必须本轮实际复用；上游重跑即使输出相同，也使后代重跑。比较节点总是重算，复制证据不刷新采集时间。live 缓存默认关闭，来源保存许可仍是独立门槛。
+3. **Reuse is a conservative dependency closure.** Only successful, read-only, cache-allowed, unexpired steps are reusable, after checking owner/session/market/currency/mode/source/authorization scope, step definition, arguments, tool version, TTL, and dependency fingerprints. Every direct dependency must actually be reused in this round; if an upstream re-runs, even with identical output, descendants re-run. The compare node always recomputes; copied evidence keeps its original collected time. Live caching is off by default, and source-storage permission remains an independent gate.
 
-4. **共享账本控制预算，不依靠模型自律。** 默认最多 3 次复核、2 次重规划、12 次外部工具尝试、4 次模型请求和 3 并发；单工具 15 秒、活动总时限 120 秒。参考为 3/2/8，本实现选择 3/2/12：一次搜索加至多六次详情后，保留受限重试/补查空间，与原始开发目标的 12 次一致。重试同样计数，各上限共同限制，可能更早停止。
+4. **A shared ledger controls budget, not model self-discipline.** Defaults: at most 3 reviews, 2 replans, 12 external tool attempts, 4 model requests, and concurrency 3; 15 seconds per tool and a 120-second total active deadline. The reference is 3/2/8; this implementation chose 3/2/12: after one search and up to six details, room remains for bounded retry/top-up, matching the original development target of 12. Retries count too, and the caps constrain each other, so runs may stop earlier.
 
-5. **规则是事实边界，模型审核是补充。** EvidenceStore 提供带作用域和裁剪说明的有限投影；规则在模型审核前后执行。回执区分 `llm_and_rules` 和 `rules_fallback`，终止决定后不继续申请模型审核。明确否定、引用错配或规则失败不得包装为通过。XHS 是独立不可信主观体验，不进入报价/规格硬条件事实。
+5. **Rules are the fact boundary; model audit is supplementary.** The EvidenceStore provides a bounded projection with scope and trimming notes; rules run before and after model audit. Receipts distinguish `llm_and_rules` from `rules_fallback`; after a stop decision no further model audit is requested. Explicit rejection, reference mismatch, or rule failure must not be packaged as a pass. XHS is separate untrusted subjective experience and never enters price/spec hard-constraint facts.
 
-6. **跨会话记忆只保存用户确认的软偏好。** `PreferenceStore` 按服务端 owner/category 隔离，只接受三个枚举排序偏好；公开 API 为 laptop，不存自由文本、预算或个人资料。保存、应用和删除是独立显式动作；读取不能自动改变当前硬条件。revision 条件写及删除墓碑防止旧请求恢复内容。
+6. **Cross-session memory only stores user-confirmed soft preferences.** `PreferenceStore` is isolated by server-side owner/category and accepts only three enum ordering preferences; the public API is laptop only, storing no free text, budget, or personal profile. Save, apply, and delete are separate explicit actions; reading never changes the current hard constraints automatically. Revision-conditional writes and delete tombstones prevent old requests from restoring content.
 
-7. **偏好默认独立 SQLite，可选 MySQL。** 原始首版原则是不维护两套业务数据库；本次仅为新增偏好仓储提供显式 MySQL 选项，不迁移业务库或 LangGraph 检查点，也不自动探测/启动远程服务。默认减少本地运行前提；真实 MySQL 验收留作独立工作，不把离线方言/惰性连接测试当作通过。配置与初始化细节见 `docs/preferences.md`。
+7. **Preferences default to separate SQLite, MySQL optional.** The original first-version principle was not to maintain two business databases; this change only gives the new preference store an explicit MySQL option, without migrating the business database or LangGraph checkpoints, and without auto-detecting/starting a remote service. The default lowers local prerequisites; real MySQL acceptance is left as separate work, and offline dialect/lazy-connection tests are not counted as passing. Config and init details in `docs/preferences.md`.
 
-## 取舍与后果
+## Trade-offs and consequences
 
-- 保留旧引擎便于兼容和比较历史行为，但增加两条路径的维护成本。切换引擎需显式配置并使 API/worker 一致，不能据此重写历史验收身份。
-- 层间等待和保守失效可能少复用一些结果，换取可解释的依赖安全性；不以未经测量的加速或降本比例为决策依据。fixture 的 7→0 只证明特定修改场景。
-- 数据库、检查点、证据和执行记录各负其责。关键写入再检查当前执行权与 revision，取消后不接受迟到结果，但不保证撤回平台已收到的读取请求。
-- 上限是资源保护，不保证完成研究或达到所有轮次。默认模型预算可能先于重规划上限耗尽；部分证据与诚实停止优于无依据推荐。
-- 本轮真实模型产生 Ref 计划并读取 Shop 证据，但部分详情失败，比较依赖失败，已有证据均为 unknown，Reviewer 明确 stop。规则校验 valid 不等于 LLM 审核通过：`model_not_requested` 使严格 `answer_audit` 检查未通过，故业务 run 是 partial、验收回执是 failed。保留失败回执；剩余额度不构成继续调用理由，也不为补齐验收覆盖破坏安全停止边界。
-- 偏好墓碑保留版本，不是物理擦除磁盘、日志或备份；owner 字段和隔离测试也不是多用户认证。
+- Keeping the old engine helps compatibility and comparing historical behavior, at the cost of maintaining two paths. Switching engines requires explicit config and API/worker consistency; historical acceptance identities cannot be rewritten on that basis.
+- Layer barriers and conservative invalidation may reuse fewer results in exchange for explainable dependency safety; no unmeasured speedup or cost-reduction ratio is used to justify decisions. The fixture's 7→0 only proves one specific modification scenario.
+- Database, checkpoints, evidence, and execution records each have their own role. Critical writes re-check current execution ownership and revision; late results are not accepted after cancel, but already received platform reads cannot be guaranteed withdrawn.
+- Caps are resource protection, not a guarantee of finishing research or reaching every round. The model budget may run out before the replan cap; partial evidence and an honest stop are preferable to an unsupported recommendation.
+- This round's live model produced a Ref plan and read Shop evidence, but some details failed, compare hit dependency failure, existing evidence was all unknown, and the Reviewer explicitly stopped. Rule verification valid is not LLM audit passing: `model_not_requested` left the strict `answer_audit` check failed, so the business run is partial and the acceptance receipt is failed. The failed receipt is kept; remaining quota is not a reason to keep calling, nor should the safety stop boundary be broken to fill acceptance coverage.
+- Preference tombstones keep versions; they are not physical erasure of disk, logs, or backups. Owner fields and isolation tests are not multi-user authentication.
 
-## 暂不解决
+## Not addressed yet
 
-- 购物对话已支持硬条件抽取（预算、用途、内存／存储下限、成色、品牌偏好与排除项；live 模型抽取 + 规则保底，失败回退规则），但仍不是带确认步骤的完整自然语言多轮系统；结构化表单仍是可编辑入口，表单不携带对话抽取的品牌字段。
-- 授权失效或澄清后需显式提交新 revision / 新 run，预算独立；尚无同一 run 的恢复。worker 崩溃恢复已实现（重新排队并从检查点续跑，同一任务最多 3 次，超限标记 `failed`），但不等于完整 M3 故障矩阵。
-- eBay、JD、XHS 的授权/配置阻塞需分别解决；真实 Shop 仅 US/USD（`SHOP_US`），没有跨市场混币排序、自动汇率或到手价保证。
-- 不提供多用户登录、公网生产部署、自动购物或真实 MySQL 集成保证。新版真实实测不等于完整三阶段、真实源重规划或复用效果均已验证；不能用旧引擎回执或离线 mock 补足这些缺口。
+- Chat supports hard-constraint extraction (budget, purpose, minimum RAM/storage, condition, brand preferences and exclusions; live model extraction + rule fallback), but is still not a complete multi-turn natural-language system with confirmation steps; the structured form remains the editable entry point, and the form does not carry chat-extracted brand fields.
+- After expired authorization or clarification, a new revision / new run must be submitted explicitly, with an independent budget; same-run resume does not exist yet. Worker crash recovery is implemented (re-queue and resume from checkpoint, up to 3 times per task, then `failed`), but is not the full M3 fault matrix.
+- eBay, JD, XHS authorization/config blockers must be solved separately; the live Shop source is US/USD only (`SHOP_US`), with no cross-market mixed-currency ranking, automatic FX, or landed-price guarantee.
+- No multi-user login, public production deployment, auto-shopping, or real MySQL integration guarantee is provided. The new live run does not mean all three stages, live-source replanning, or reuse effects are verified; old-engine receipts or offline mocks cannot fill those gaps.
 
-## 可检查依据
+## Checkable basis
 
-- 实现：`backend/src/worthpilot/dag.py`、`dag_agent.py`、`pipeline.py`、`persistence.py`、`evidence_store.py`、`preferences.py`、`preference_api.py`、`config.py`。
-- 离线断言：`backend/tests/test_dag.py`、`test_dag_pipeline.py`、`test_dag_security_integration.py`、`test_evidence_store.py`、`test_preferences.py`；前端执行/偏好测试及 `frontend/tests/e2e/workbench.spec.ts`。
-- 专题说明：`docs/dag-executor.md`、`docs/evidence-store.md`、`docs/preferences.md`、`docs/feature-parity.md`、`docs/core-walkthrough.md`。本次只补充文档，没有调用真实模型/API，也不新增性能或业务规模指标。
+- Implementation: `backend/src/worthpilot/dag.py`, `dag_agent.py`, `pipeline.py`, `persistence.py`, `evidence_store.py`, `preferences.py`, `preference_api.py`, `config.py`.
+- Offline assertions: `backend/tests/test_dag.py`, `test_dag_pipeline.py`, `test_dag_security_integration.py`, `test_evidence_store.py`, `test_preferences.py`; frontend execution/preference tests and `frontend/tests/e2e/workbench.spec.ts`.
+- Topic docs: `docs/dag-executor.md`, `docs/evidence-store.md`, `docs/preferences.md`, `docs/feature-parity.md`, `docs/core-walkthrough.md`. This change only adds docs; no real model/API calls were made and no performance or business-scale numbers were added.

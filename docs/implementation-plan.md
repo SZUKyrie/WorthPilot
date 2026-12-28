@@ -1,38 +1,38 @@
-# M0 / M1 实施计划与边界
+# M0 / M1 implementation plan and boundaries
 
-本文为初始阶段历史记录。当前已推进到 DAG / Ref / 局部重规划与偏好管理，最新能力与真实验收边界见 `architecture.md`、`testing.md`，不以本文旧“未实现”状态代表当前代码。
+This document is a historical record of the initial stage. The project has since moved on to DAG / Ref / partial replanning and preference management; for the latest capabilities and live acceptance boundaries see `architecture.md` and `testing.md`. The old "not implemented" status here does not describe the current code.
 
-日期：2026-12-23。适用上级规范：`/Users/heyanhong/Develop/AGENTS.md`。启动检查发现当前目录仅有 `DEVELOPMENT_PROMPT.md`，没有 Git 仓库，所以不能声称「Git 工作区干净」；原文件未改动。
+Date: 2026-12-23. Applicable parent spec: `/Users/heyanhong/Develop/AGENTS.md`. The startup check found only `DEVELOPMENT_PROMPT.md` in this directory and no Git repository, so we cannot claim "Git working tree clean"; the original file was not changed.
 
-## M0：可行性与契约
+## M0: feasibility and contracts
 
-交付：本文、架构图、数据源权限清单、依赖锁、Pydantic 最小领域模型、双维度模式和 6 条 CC0 自行构造笔记本记录。
+Deliverables: this doc, architecture diagram, data-source permission inventory, dependency locks, minimal Pydantic domain models, two-dimension modes, and 6 self-authored CC0 laptop records.
 
-贯穿场景：用户明确选择美国市场 / USD、1000 标价预算、全新、至少 16 GB / 512 GB。默认有效候选是虚构 Aurora 16 与 Pine 32。低配置 Aurora 8 与前者是不同变体，不合并；二手 Orbit 不满足全新；Mist 有未知属性；Summit 超预算。改为 32 GB 后只剩 Pine。总费用口径下未知运费／税费不可通过。
+End-to-end scenario: the user explicitly chooses US market / USD, a 1000 list-price budget, new, at least 16 GB / 512 GB. Default eligible candidates are the synthetic Aurora 16 and Pine 32. The lower-spec Aurora 8 is a different variant and is not merged; used Orbit fails new; Mist has unknown attributes; Summit is over budget. Changing to 32 GB leaves only Pine. Under an all-in-cost basis, unknown shipping/tax cannot pass.
 
-可行性结论：
+Feasibility conclusions:
 
-- demo 数据：可用；工具读取本地合成目录，不是硬编码最终报告。
-- scripted 模型：可用；明确的固定排序规则，不消耗模型调用预算。
-- live 模型：适配代码与离线 SDK 合同测试；没有 `OPENAI_API_KEY`，真实调用 **blocked / not_verified**。
-- live 商品：官方 API 契约已核对，离线 MockTransport 测试；没有 eBay token、生产／沙箱访问和保存确认，真实搜索与详情 **blocked / not_verified**。
+- demo data: usable; tools read the local synthetic catalog, not a hard-coded final report.
+- scripted model: usable; an explicit fixed ranking rule that consumes no model call budget.
+- live model: adapter code and offline SDK contract tests; no `OPENAI_API_KEY`, so real calls are **blocked / not_verified**.
+- live products: official API contracts checked, offline MockTransport tests; no eBay token, production/sandbox access, or storage confirmation, so real search and detail are **blocked / not_verified**.
 
-M0 验收使用配置门槛、fixture 来源标识和领域规则测试，不用真实平台访问权限作假设。
+M0 acceptance uses configuration gates, fixture source labels, and domain rule tests; it does not assume real platform access.
 
-## M1：最小全栈闭环
+## M1: minimal full-stack loop
 
-实施次序：业务迁移与领域规则 → 只读适配器 → LangGraph 固定四步与独立 worker → 资源化 API → 中文工作台 → 单元／合同／集成／浏览器验证。
+Implementation order: business migration and domain rules → read-only adapters → LangGraph fixed four steps with a separate worker → resourceized API → Chinese workbench → unit / contract / integration / browser verification.
 
-交付：可启动前后端、持久化会话和需求版本、领取与预算事务、有限重试、证据、比较和报告、模式标签、可见错误与历史。通过真实浏览器运行本地 API / worker / fixture 链路；测试结果单独记录，不把测试替身视为真实外部接口。
+Deliverables: startable frontend and backend, persisted sessions and request revisions, claim and budget transactions, bounded retries, evidence, comparison and reports, mode labels, visible errors, and history. A local API / worker / fixture chain runs in a real browser; test results are recorded separately and test doubles are not treated as real external interfaces.
 
-为保证 M1 不产生明显错误，提前做了 M3 的基础 revision 防旧写、取消发布保护、SSE 重连游标、worker 单实例锁。这不是 M3 全部交付。
+To keep M1 from producing obvious errors, some M3 basics were done early: revision-based stale-write protection, cancel publish protection, SSE reconnect cursor, and a single-instance worker lock. This is not the full M3 delivery.
 
-## 后续阶段，不在本次交付中
+## Later stages, not in this delivery
 
-| 阶段 | 下一步 | 本次没有声称完成 |
+| Stage | Next step | Not claimed done this time |
 | --- | --- | --- |
-| M2 | DAG / Ref 合同与校验、有限并发、共享预算扩展、等待点澄清、局部重规划与缓存失效 | 没有动态计划、补查循环或复用收益指标 |
-| M3 | revision 与所有副作用的一致性、检查点恢复、在途取消、故障矩阵与可靠性压测 | 不保证恰好一次外部执行或生产可用性 |
-| M4 | 第二授权来源、经同意的偏好、多用户等 | 不默认增加框架、平台或子 Agent |
+| M2 | DAG / Ref contracts and validation, bounded concurrency, shared budget extension, clarification wait points, partial replanning and cache invalidation | no dynamic plans, top-up loops, or reuse benefit metrics |
+| M3 | Revision consistency with all side effects, checkpoint recovery, in-flight cancellation, fault matrix and reliability stress | no exact-once external execution or production availability guarantee |
+| M4 | Second authorized source, consented preferences, multi-user, etc. | no default addition of frameworks, platforms, or sub-agents |
 
-各阶段的网络权限、模型费用和数据保存规则都需要单独确认。本次没有注册、购买、公开部署、下单、提交或推送代码。
+Network permissions, model costs, and data-storage rules for each stage need separate confirmation. This round did not register, purchase, publicly deploy, order, submit, or push code.
